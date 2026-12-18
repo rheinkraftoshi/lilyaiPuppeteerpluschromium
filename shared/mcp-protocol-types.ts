@@ -44,20 +44,6 @@ export interface JsonRpcResponse {
   };
 }
 
-export interface BrowserTabState {
-  tabId: string;
-  url: string;
-  title: string;
-  html: string;
-  history: string[];
-  historyIndex: number;
-  scrollY: number;
-  inputValues: Record<string, string>;
-  selectedValues: Record<string, string>;
-  lastInteraction: string | null;
-  updatedAt: number;
-}
-
 export interface BrowserSessionSummary {
   sessionId: string;
   createdAt: number;
@@ -84,6 +70,14 @@ export interface GatewayMetricsSnapshot {
   activeTasks: number;
   memoryRssMb: number;
   memoryHeapUsedMb: number;
+  /** Total resident memory of Chromium and its child processes (null until measured). */
+  chromiumRssMb: number | null;
+  chromium: {
+    state: 'idle' | 'starting' | 'running' | 'failed';
+    version: string | null;
+    launches: number;
+    lastError: string | null;
+  };
   workerStatus: 'healthy' | 'degraded';
 }
 

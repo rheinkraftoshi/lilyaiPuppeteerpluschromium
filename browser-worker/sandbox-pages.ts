@@ -86,3 +86,33 @@ export function resolveSandboxPage(url: string): SandboxPage | null {
 export function listSandboxUrls(): string[] {
   return Object.keys(SANDBOX_PAGES);
 }
+
+/**
+ * Real Chromium cannot load a custom `sandbox://` scheme, so sandbox pages are served from memory
+ * (via request interception) under this reserved host and mapped back to `sandbox://` for callers.
+ */
+export const SANDBOX_HOST = 'sandbox.lilyai.test';
+
+export function toPublicSandboxUrl(url: string): string {
+  return url.startsWith('sandbox://') ? `https://${SANDBOX_HOST}/${url.slice('sandbox://'.length)}` : url;
+}
+
+export function fromPublicSandboxUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname === SANDBOX_HOST) {
+      return `sandbox://${parsed.pathname.replace(/^\//, '')}${parsed.search}`;
+    }
+  } catch {
+    // Not a parseable URL (e.g. about:blank): return unchanged.
+  }
+  return url;
+}
+
+export function rewriteSandboxHtml(html: string): string {
+  return html.replaceAll('sandbox://', `https://${SANDBOX_HOST}/`);
+}
+
+export function resolveSandboxByPath(pathname: string): SandboxPage | null {
+  return resolveSandboxPage(`sandbox://${pathname.replace(/^\//, '')}`);
+}
