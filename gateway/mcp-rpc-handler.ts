@@ -118,8 +118,9 @@ export async function dispatchJsonRpcMessage(
       { type: 'text', text: JSON.stringify(result.ok ? result.data : { error: result.error }) },
     ];
     if (result.screenshotDataUri) {
-      const base64 = result.screenshotDataUri.split(',')[1] ?? '';
-      content.push({ type: 'image', data: base64, mimeType: 'image/svg+xml' });
+      const [header, base64 = ''] = result.screenshotDataUri.split(',');
+      const mimeType = /^data:([^;,]+)/.exec(header)?.[1] ?? 'image/png';
+      content.push({ type: 'image', data: base64, mimeType });
     }
 
     return {

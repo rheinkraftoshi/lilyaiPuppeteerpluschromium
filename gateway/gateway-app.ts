@@ -1,5 +1,6 @@
 import express, { Express, NextFunction, Request, Response } from 'express';
 import { listSandboxUrls } from '../browser-worker/sandbox-pages.js';
+import { ChromiumManager } from '../browser-worker/chromium-manager.js';
 import { SessionStore } from '../browser-worker/session-store.js';
 import { BrowserWorkerDispatcher } from '../browser-worker/worker-dispatcher.js';
 import { McpToolName } from '../shared/mcp-protocol-types.js';
@@ -36,7 +37,10 @@ export function createGatewayApp(config: RuntimeConfig): GatewayContext {
   app.use(express.json({ limit: '1mb' }));
 
   const metrics = new MetricsRegistry();
-  const store = new SessionStore(config);
+  const chromium = new ChromiumManager(config);
+  const store = new SessionStore(config, chromium, {
+    onSubresourceBlocked: () => metrics.incrementSsrfBlocked(),
+  });
   const dispatcher = new BrowserWorkerDispatcher(store, config, {
     onSsrfBlocked: () => metrics.incrementSsrfBlocked(),
   });
@@ -52,6 +56,8 @@ export function createGatewayApp(config: RuntimeConfig): GatewayContext {
       status: 'ok',
       service: 'lilyai-puppeteer-chromium-mcp',
       worker: snap.workerStatus,
+      chromium: snap.chromium,
+      chromiumRssMb: snap.chromiumRssMb,
       uptimeSeconds: snap.uptimeSeconds,
       authMode: config.apiKey ? 'api-key-enforced' : 'open-local',
       mcpEndpoint: '/mcp',
