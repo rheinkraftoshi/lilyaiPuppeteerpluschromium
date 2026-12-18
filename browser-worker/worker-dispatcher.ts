@@ -22,7 +22,7 @@ import {
   handleNavigate,
   handleNewTab,
 } from './navigation-and-tabs.js';
-import { SsrfBlockedError } from './page-fetcher.js';
+import { SsrfBlockedError } from './request-guard.js';
 import { SessionStore } from './session-store.js';
 
 export interface WorkerDispatchCallbacks {
@@ -90,13 +90,13 @@ export class BrowserWorkerDispatcher {
       case 'browser_create_session':
         return { data: await handleCreateSession(this.store, this.config, args) };
       case 'browser_close_session':
-        return { data: handleCloseSession(this.store, args) };
+        return { data: await handleCloseSession(this.store, args) };
       case 'browser_get_session_status':
         return { data: handleGetSessionStatus(this.store, args) };
       case 'browser_new_tab':
         return { data: await handleNewTab(this.store, this.config, args) };
       case 'browser_close_tab':
-        return { data: handleCloseTab(this.store, args) };
+        return { data: await handleCloseTab(this.store, args) };
       case 'browser_list_tabs':
         return { data: handleListTabs(this.store, args) };
       case 'browser_navigate':
@@ -110,21 +110,21 @@ export class BrowserWorkerDispatcher {
       case 'browser_click':
         return { data: await handleClick(this.store, this.config, args) };
       case 'browser_type':
-        return { data: handleType(this.store, args) };
+        return { data: await handleType(this.store, this.config, args) };
       case 'browser_scroll':
-        return { data: handleScroll(this.store, args) };
+        return { data: await handleScroll(this.store, args) };
       case 'browser_select':
-        return { data: handleSelect(this.store, args) };
+        return { data: await handleSelect(this.store, this.config, args) };
       case 'browser_press_key':
-        return { data: handlePressKey(this.store, args) };
+        return { data: await handlePressKey(this.store, this.config, args) };
       case 'browser_get_text':
-        return { data: handleGetText(this.store, args) };
+        return { data: await handleGetText(this.store, args) };
       case 'browser_get_dom':
-        return { data: handleGetDom(this.store, args) };
+        return { data: await handleGetDom(this.store, args) };
       case 'browser_get_url':
-        return { data: handleGetUrl(this.store, args) };
+        return { data: await handleGetUrl(this.store, args) };
       case 'browser_screenshot':
-        return handleScreenshot(this.store, args);
+        return await handleScreenshot(this.store, args);
     }
   }
 }
