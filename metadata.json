@@ -1,0 +1,5 @@
+{
+  "name": "LilyAi Browser MCP",
+  "description": "Browser automation MCP gateway and worker service with session isolation, SSRF protection, and interactive tool workbench.",
+  "requestFramePermissions": []
+}

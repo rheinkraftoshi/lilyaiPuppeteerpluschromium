@@ -1,0 +1,92 @@
+import express, { Express } from 'express';
+import { listSandboxUrls } from '../browser-worker/sandbox-pages.js';
+import { SessionStore } from '../browser-worker/session-store.js';
+import { BrowserWorkerDispatcher } from '../browser-worker/worker-dispatcher.js';
+import { McpToolName } from '../shared/mcp-protocol-types.js';
+import { RuntimeConfig } from '../shared/runtime-config.js';
+import { mcpToolCatalog } from '../shared/tool-input-schemas.js';
+import { createApiKeyAuthMiddleware } from './api-key-auth.js';
+import { createMcpHttpRouter } from './mcp-http-router.js';
+import { MetricsRegistry } from './metrics-registry.js';
+
+export interface GatewayContext {
+  app: Express;
+  dispatcher: BrowserWorkerDispatcher;
+  metrics: MetricsRegistry;
+  store: SessionStore;
+}
+
+export function createGatewayApp(config: RuntimeConfig): GatewayContext {
+  const app = express();
+  app.use(express.json({ limit: '1mb' }));
+
+  const metrics = new MetricsRegistry();
+  const store = new SessionStore(config);
+  const dispatcher = new BrowserWorkerDispatcher(store, config, {
+    onSsrfBlocked: () => metrics.incrementSsrfBlocked(),
+  });
+
+  app.use((_req, _res, next) => {
+    metrics.incrementRequests();
+    next();
+  });
+
+  app.get('/health', (_req, res) => {
+    const snap = metrics.snapshot(dispatcher);
+    res.json({
+      status: 'ok',
+      service: 'lilyai-browser-mcp',
+      worker: snap.workerStatus,
+      uptimeSeconds: snap.uptimeSeconds,
+      authMode: config.apiKey ? 'api-key-enforced' : 'open-local',
+      limits: {
+        maxTabsPerSession: config.maxTabsPerSession,
+        sessionIdleTimeoutMs: config.sessionIdleTimeoutMs,
+        navigationTimeoutMs: config.navigationTimeoutMs,
+        maxConcurrentTasks: config.maxConcurrentTasks,
+        maxSessions: config.maxSessions,
+      },
+    });
+  });
+
+  app.get('/metrics', (_req, res) => {
+    res.json(metrics.snapshot(dispatcher));
+  });
+
+  const authMiddleware = createApiKeyAuthMiddleware({
+    apiKey: config.apiKey,
+    onAuthFailure: () => metrics.incrementAuthFailure(),
+  });
+
+  app.use('/mcp', authMiddleware, createMcpHttpRouter(dispatcher, metrics));
+
+  app.get('/api/overview', (_req, res) => {
+    res.json({
+      metrics: metrics.snapshot(dispatcher),
+      sessions: store.listSessionSummaries(),
+      tools: mcpToolCatalog,
+      sandboxUrls: listSandboxUrls(),
+      authRequired: Boolean(config.apiKey),
+      limits: {
+        maxTabsPerSession: config.maxTabsPerSession,
+        sessionIdleTimeoutMs: config.sessionIdleTimeoutMs,
+        navigationTimeoutMs: config.navigationTimeoutMs,
+        maxConcurrentTasks: config.maxConcurrentTasks,
+        maxSessions: config.maxSessions,
+      },
+    });
+  });
+
+  app.post('/api/tools/execute', authMiddleware, async (req, res) => {
+    const { tool, arguments: args } = (req.body ?? {}) as { tool?: McpToolName; arguments?: unknown };
+    if (!tool) {
+      res.status(400).json({ ok: false, error: 'Missing "tool" name in request body.' });
+      return;
+    }
+    const result = await dispatcher.executeTool(tool, args ?? {});
+    metrics.incrementToolCall(result.ok);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  return { app, dispatcher, metrics, store };
+}
