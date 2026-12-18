@@ -1,4 +1,4 @@
-import express, { Express } from 'express';
+import express, { Express, NextFunction, Request, Response } from 'express';
 import { listSandboxUrls } from '../browser-worker/sandbox-pages.js';
 import { SessionStore } from '../browser-worker/session-store.js';
 import { BrowserWorkerDispatcher } from '../browser-worker/worker-dispatcher.js';
@@ -14,6 +14,21 @@ export interface GatewayContext {
   dispatcher: BrowserWorkerDispatcher;
   metrics: MetricsRegistry;
   store: SessionStore;
+}
+
+function mcpCorsMiddleware(req: Request, res: Response, next: NextFunction): void {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'Content-Type, Accept, Authorization, X-API-Key, Mcp-Session-Id, Last-Event-ID',
+  );
+  res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+  next();
 }
 
 export function createGatewayApp(config: RuntimeConfig): GatewayContext {
@@ -35,10 +50,11 @@ export function createGatewayApp(config: RuntimeConfig): GatewayContext {
     const snap = metrics.snapshot(dispatcher);
     res.json({
       status: 'ok',
-      service: 'lilyai-browser-mcp',
+      service: 'lilyai-puppeteer-chromium-mcp',
       worker: snap.workerStatus,
       uptimeSeconds: snap.uptimeSeconds,
       authMode: config.apiKey ? 'api-key-enforced' : 'open-local',
+      mcpEndpoint: '/mcp',
       limits: {
         maxTabsPerSession: config.maxTabsPerSession,
         sessionIdleTimeoutMs: config.sessionIdleTimeoutMs,
@@ -58,7 +74,7 @@ export function createGatewayApp(config: RuntimeConfig): GatewayContext {
     onAuthFailure: () => metrics.incrementAuthFailure(),
   });
 
-  app.use('/mcp', authMiddleware, createMcpHttpRouter(dispatcher, metrics));
+  app.use('/mcp', mcpCorsMiddleware, authMiddleware, createMcpHttpRouter(dispatcher, metrics));
 
   app.get('/api/overview', (_req, res) => {
     res.json({
@@ -67,6 +83,7 @@ export function createGatewayApp(config: RuntimeConfig): GatewayContext {
       tools: mcpToolCatalog,
       sandboxUrls: listSandboxUrls(),
       authRequired: Boolean(config.apiKey),
+      mcpEndpointPath: '/mcp',
       limits: {
         maxTabsPerSession: config.maxTabsPerSession,
         sessionIdleTimeoutMs: config.sessionIdleTimeoutMs,

@@ -1,114 +1,106 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import { BrowserWorkerDispatcher } from '../browser-worker/worker-dispatcher.js';
-import { JsonRpcRequest, JsonRpcResponse, McpToolName } from '../shared/mcp-protocol-types.js';
+import { JsonRpcRequest, JsonRpcResponse } from '../shared/mcp-protocol-types.js';
 import { mcpToolCatalog } from '../shared/tool-input-schemas.js';
+import { dispatchJsonRpcMessage } from './mcp-rpc-handler.js';
 import { MetricsRegistry } from './metrics-registry.js';
 
 export function createMcpHttpRouter(dispatcher: BrowserWorkerDispatcher, metrics: MetricsRegistry): Router {
   const router = Router();
+  const mcpSessions = new Map<string, number>();
 
-  router.get('/', (_req, res) => {
+  router.get('/', (req, res) => {
+    const accept = req.header('accept') || '';
+    if (accept.includes('text/event-stream') && !accept.includes('application/json')) {
+      res.setHeader('content-type', 'text/event-stream');
+      res.setHeader('cache-control', 'no-cache');
+      res.setHeader('connection', 'keep-alive');
+      res.write(`event: ready\ndata: ${JSON.stringify({ server: 'lilyai-puppeteer-chromium-mcp', protocolVersion: '2025-03-26' })}\n\n`);
+      const keepalive = setInterval(() => {
+        res.write(': keepalive\n\n');
+      }, 20_000);
+      req.on('close', () => clearInterval(keepalive));
+      return;
+    }
+
     res.json({
-      name: 'lilyai-browser-mcp',
-      version: '1.0.0',
+      name: 'lilyai-puppeteer-chromium-mcp',
+      version: '1.1.0',
       protocolVersion: '2025-03-26',
       transport: 'streamable-http',
       toolsCount: mcpToolCatalog.length,
+      activeMcpSessions: mcpSessions.size,
     });
   });
 
+  router.delete('/', (req, res) => {
+    const sessionId = req.header('mcp-session-id');
+    if (sessionId) {
+      mcpSessions.delete(sessionId);
+    }
+    res.status(200).json({ closed: true, sessionId: sessionId ?? null });
+  });
+
   router.post('/', async (req, res) => {
-    const body = req.body as Partial<JsonRpcRequest> | undefined;
-    if (!body || body.jsonrpc !== '2.0' || typeof body.method !== 'string') {
-      const errResp: JsonRpcResponse = {
+    const incomingSessionId = req.header('mcp-session-id');
+    if (incomingSessionId && mcpSessions.has(incomingSessionId)) {
+      mcpSessions.set(incomingSessionId, Date.now());
+    }
+
+    let createdSessionId: string | null = null;
+    const ensureSession = () => {
+      if (!createdSessionId) {
+        createdSessionId = `mcp_${crypto.randomUUID()}`;
+        mcpSessions.set(createdSessionId, Date.now());
+      }
+      return createdSessionId;
+    };
+
+    const payload = req.body as Partial<JsonRpcRequest> | Array<Partial<JsonRpcRequest>> | undefined;
+    if (!payload || (Array.isArray(payload) && payload.length === 0)) {
+      res.status(400).json({
         jsonrpc: '2.0',
-        id: body?.id ?? null,
+        id: null,
         error: { code: -32600, message: 'Invalid JSON-RPC 2.0 request.' },
-      };
-      res.status(400).json(errResp);
-      return;
-    }
-
-    const id = body.id ?? null;
-
-    if (body.method === 'initialize') {
-      res.json({
-        jsonrpc: '2.0',
-        id,
-        result: {
-          protocolVersion: '2025-03-26',
-          capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'lilyai-browser-mcp', version: '1.0.0' },
-        },
       });
       return;
     }
 
-    if (body.method === 'notifications/initialized') {
-      res.status(204).end();
-      return;
-    }
-
-    if (body.method === 'ping') {
-      res.json({ jsonrpc: '2.0', id, result: {} });
-      return;
-    }
-
-    if (body.method === 'tools/list') {
-      res.json({
-        jsonrpc: '2.0',
-        id,
-        result: {
-          tools: mcpToolCatalog.map((tool) => ({
-            name: tool.name,
-            description: tool.description,
-            inputSchema: tool.inputSchema,
-          })),
-        },
-      });
-      return;
-    }
-
-    if (body.method === 'tools/call') {
-      const toolName = body.params?.name as McpToolName | undefined;
-      const toolArgs = body.params?.arguments ?? {};
-      if (!toolName) {
-        res.status(400).json({
-          jsonrpc: '2.0',
-          id,
-          error: { code: -32602, message: 'Missing params.name for tools/call.' },
-        });
+    if (Array.isArray(payload)) {
+      const responses: JsonRpcResponse[] = [];
+      for (const item of payload) {
+        const out = await dispatchJsonRpcMessage(item, dispatcher, metrics, ensureSession);
+        if (out) responses.push(out);
+      }
+      if (createdSessionId) res.setHeader('Mcp-Session-Id', createdSessionId);
+      if (responses.length === 0) {
+        res.status(202).end();
         return;
       }
-
-      const result = await dispatcher.executeTool(toolName, toolArgs);
-      metrics.incrementToolCall(result.ok);
-
-      const content: Array<Record<string, unknown>> = [
-        { type: 'text', text: JSON.stringify(result.ok ? result.data : { error: result.error }) },
-      ];
-      if (result.screenshotDataUri) {
-        const base64 = result.screenshotDataUri.split(',')[1] ?? '';
-        content.push({ type: 'image', data: base64, mimeType: 'image/svg+xml' });
-      }
-
-      res.json({
-        jsonrpc: '2.0',
-        id,
-        result: {
-          content,
-          isError: !result.ok,
-          structuredContent: result,
-        },
-      });
+      res.json(responses);
       return;
     }
 
-    res.status(404).json({
-      jsonrpc: '2.0',
-      id,
-      error: { code: -32601, message: `Method "${body.method}" not found.` },
-    });
+    const response = await dispatchJsonRpcMessage(payload, dispatcher, metrics, ensureSession);
+    if (createdSessionId) res.setHeader('Mcp-Session-Id', createdSessionId);
+
+    if (!response) {
+      res.status(202).end();
+      return;
+    }
+
+    const accept = req.header('accept') || '';
+    if (accept.includes('text/event-stream') && !accept.includes('application/json')) {
+      res.setHeader('content-type', 'text/event-stream');
+      res.setHeader('cache-control', 'no-cache');
+      res.write(`event: message\ndata: ${JSON.stringify(response)}\n\n`);
+      res.end();
+      return;
+    }
+
+    const status = response.error?.code === -32601 ? 404 : response.error?.code === -32600 || response.error?.code === -32602 ? 400 : 200;
+    res.status(status).json(response);
   });
 
   return router;

@@ -52,7 +52,7 @@ export class BrowserWorkerDispatcher {
     }
 
     const args = parsed.data as Record<string, any>;
-    this.store.acquireTaskSlot();
+    await this.store.acquireTaskSlot();
     try {
       const outcome = await this.routeTool(tool, args);
       return {

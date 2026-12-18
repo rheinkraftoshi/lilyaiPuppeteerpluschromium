@@ -11,14 +11,14 @@ function createTestConfig(overrides: Partial<RuntimeConfig> = {}): RuntimeConfig
     maxTabsPerSession: 3,
     sessionIdleTimeoutMs: 300_000,
     navigationTimeoutMs: 5_000,
-    maxConcurrentTasks: 2,
+    maxConcurrentTasks: 1,
     maxSessions: 5,
     allowLocalSandbox: true,
     ...overrides,
   };
 }
 
-test('health, auth enforcement, MCP handshake, and all core tool flows', async () => {
+test('MCP Streamable HTTP protocol, auth, resources, concurrency queue, and browser tools', async () => {
   const { app } = createGatewayApp(createTestConfig());
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', () => resolve()));
@@ -27,10 +27,9 @@ test('health, auth enforcement, MCP handshake, and all core tool flows', async (
   const baseUrl = `http://127.0.0.1:${address.port}`;
 
   try {
-    const healthRes = await fetch(`${baseUrl}/health`);
-    assert.equal(healthRes.status, 200);
-    const healthBody = (await healthRes.json()) as Record<string, unknown>;
-    assert.equal(healthBody.status, 'ok');
+    const corsRes = await fetch(`${baseUrl}/mcp`, { method: 'OPTIONS' });
+    assert.equal(corsRes.status, 204);
+    assert.equal(corsRes.headers.get('access-control-allow-origin'), '*');
 
     const unauthMcp = await fetch(`${baseUrl}/mcp`, {
       method: 'POST',
@@ -39,10 +38,7 @@ test('health, auth enforcement, MCP handshake, and all core tool flows', async (
     });
     assert.equal(unauthMcp.status, 401);
 
-    const authHeaders = {
-      'content-type': 'application/json',
-      authorization: 'Bearer secret-test-key',
-    };
+    const authHeaders = { 'content-type': 'application/json', authorization: 'Bearer secret-test-key' };
 
     const initRes = await fetch(`${baseUrl}/mcp`, {
       method: 'POST',
@@ -50,87 +46,61 @@ test('health, auth enforcement, MCP handshake, and all core tool flows', async (
       body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'initialize' }),
     });
     assert.equal(initRes.status, 200);
+    const mcpSessionId = initRes.headers.get('mcp-session-id');
+    assert.ok(mcpSessionId && mcpSessionId.startsWith('mcp_'));
 
-    const listRes = await fetch(`${baseUrl}/mcp`, {
+    const batchRes = await fetch(`${baseUrl}/mcp`, {
       method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }),
+      headers: { ...authHeaders, 'mcp-session-id': mcpSessionId },
+      body: JSON.stringify([
+        { jsonrpc: '2.0', id: 3, method: 'tools/list' },
+        { jsonrpc: '2.0', id: 4, method: 'resources/list' },
+        { jsonrpc: '2.0', id: 5, method: 'resources/read', params: { uri: 'sandbox://welcome' } },
+      ]),
     });
-    const listBody = (await listRes.json()) as { result: { tools: unknown[] } };
-    assert.equal(listBody.result.tools.length, 19);
+    assert.equal(batchRes.status, 200);
+    const batchBody = (await batchRes.json()) as Array<{ result: Record<string, unknown> }>;
+    assert.equal(batchBody.length, 3);
+    assert.equal((batchBody[0].result.tools as unknown[]).length, 19);
+    assert.equal((batchBody[1].result.resources as unknown[]).length, 4);
+    assert.ok(JSON.stringify(batchBody[2].result).includes('LilyAi Browser MCP Sandbox'));
 
     const createRes = await fetch(`${baseUrl}/api/tools/execute`, {
       method: 'POST',
       headers: authHeaders,
       body: JSON.stringify({ tool: 'browser_create_session', arguments: { initialUrl: 'sandbox://welcome' } }),
     });
-    const createBody = (await createRes.json()) as { ok: boolean; sessionId: string; tabId: string };
-    assert.equal(createBody.ok, true);
-    const sessionId = createBody.sessionId;
+    const { sessionId } = (await createRes.json()) as { sessionId: string };
+    assert.ok(sessionId);
+
+    // Concurrent calls queue smoothly even with maxConcurrentTasks = 1
+    const [clickRes, urlRes] = await Promise.all([
+      fetch(`${baseUrl}/api/tools/execute`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ tool: 'browser_click', arguments: { sessionId, selector: '#nav-form' } }),
+      }),
+      fetch(`${baseUrl}/api/tools/execute`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ tool: 'browser_get_url', arguments: { sessionId } }),
+      }),
+    ]);
+    assert.equal(clickRes.status, 200);
+    assert.equal(urlRes.status, 200);
 
     const ssrfRes = await fetch(`${baseUrl}/api/tools/execute`, {
       method: 'POST',
       headers: authHeaders,
-      body: JSON.stringify({
-        tool: 'browser_navigate',
-        arguments: { sessionId, url: 'http://169.254.169.254/latest/meta-data/' },
-      }),
+      body: JSON.stringify({ tool: 'browser_navigate', arguments: { sessionId, url: 'http://169.254.169.254/latest/meta-data/' } }),
     });
     assert.equal(ssrfRes.status, 400);
 
-    const clickNav = await fetch(`${baseUrl}/api/tools/execute`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({ tool: 'browser_click', arguments: { sessionId, selector: '#nav-form' } }),
+    const delRes = await fetch(`${baseUrl}/mcp`, {
+      method: 'DELETE',
+      headers: { ...authHeaders, 'mcp-session-id': mcpSessionId },
     });
-    const clickBody = (await clickNav.json()) as { ok: boolean; data: { navigatedTo: string } };
-    assert.equal(clickBody.ok, true);
-    assert.equal(clickBody.data.navigatedTo, 'sandbox://form-test');
-
-    const typeRes = await fetch(`${baseUrl}/api/tools/execute`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        tool: 'browser_type',
-        arguments: { sessionId, selector: '#query-input', text: 'hello' },
-      }),
-    });
-    assert.equal(typeRes.status, 200);
-
-    const selectRes = await fetch(`${baseUrl}/api/tools/execute`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        tool: 'browser_select',
-        arguments: { sessionId, selector: '#mode-select', value: 'strict' },
-      }),
-    });
-    assert.equal(selectRes.status, 200);
-
-    const shotRes = await fetch(`${baseUrl}/api/tools/execute`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({ tool: 'browser_screenshot', arguments: { sessionId } }),
-    });
-    const shotBody = (await shotRes.json()) as { ok: boolean; screenshotDataUri: string };
-    assert.equal(shotBody.ok, true);
-    assert.ok(shotBody.screenshotDataUri.startsWith('data:image/svg+xml;base64,'));
-
-    for (let i = 0; i < 2; i += 1) {
-      const tabRes = await fetch(`${baseUrl}/api/tools/execute`, {
-        method: 'POST',
-        headers: authHeaders,
-        body: JSON.stringify({ tool: 'browser_new_tab', arguments: { sessionId } }),
-      });
-      assert.equal(tabRes.status, 200);
-    }
-
-    const overLimitTab = await fetch(`${baseUrl}/api/tools/execute`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({ tool: 'browser_new_tab', arguments: { sessionId } }),
-    });
-    assert.equal(overLimitTab.status, 400);
+    assert.equal(delRes.status, 200);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));

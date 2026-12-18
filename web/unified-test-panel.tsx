@@ -1,6 +1,7 @@
 import { CheckCircle2, FlaskConical, Play, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { BrowserSessionSummary, McpToolDescriptor, McpToolName } from '../shared/mcp-protocol-types';
+import { McpConnectionCard } from './mcp-connection-card';
 import { SessionSidebar } from './session-sidebar';
 import { runUnifiedVerificationSuite, UnifiedTestStepResult } from './unified-test-runner';
 import { ViewportInspector } from './viewport-inspector';
@@ -140,7 +141,7 @@ export function UnifiedTestPanel({
       </section>
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-        <div className="lg:col-span-5">
+        <div className="flex flex-col gap-6 lg:col-span-5">
           <SessionSidebar
             sessions={sessions}
             selectedSessionId={selectedSessionId}
@@ -156,6 +157,7 @@ export function UnifiedTestPanel({
             onCloseTab={(sid, tid) => onRunTool('browser_close_tab', { sessionId: sid, tabId: tid })}
             onQuickNavigate={(url) => onRunTool('browser_navigate', { sessionId: selectedSessionId, tabId: selectedTabId, url })}
           />
+          <McpConnectionCard authRequired={authRequired} />
         </div>
 
         <div className="lg:col-span-7">

@@ -13,7 +13,13 @@ export function App() {
   const [selectedTool, setSelectedTool] = useState<McpToolName>('browser_navigate');
   const [selectedSessionId, setSelectedSessionId] = useState('');
   const [selectedTabId, setSelectedTabId] = useState('');
-  const [apiKey, setApiKey] = useState('');
+  const [apiKey, setApiKey] = useState(() => {
+    try {
+      return typeof window !== 'undefined' ? window.sessionStorage.getItem('lily_mcp_api_key') ?? '' : '';
+    } catch {
+      return '';
+    }
+  });
   const [busy, setBusy] = useState(false);
   const [lastError, setLastError] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<unknown>(null);
@@ -107,7 +113,14 @@ export function App() {
             screenshotDataUri={screenshotDataUri}
             lastResult={lastResult}
             lastError={lastError}
-            onChangeApiKey={setApiKey}
+            onChangeApiKey={(val) => {
+              setApiKey(val);
+              try {
+                window.sessionStorage.setItem('lily_mcp_api_key', val);
+              } catch {
+                // Ignore storage errors
+              }
+            }}
             onSelectSession={(sid, tid) => {
               setSelectedSessionId(sid);
               setSelectedTabId(tid);

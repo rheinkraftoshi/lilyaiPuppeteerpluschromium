@@ -13,6 +13,7 @@ export interface InternalSession {
 
 export class SessionStore {
   private readonly sessions = new Map<string, InternalSession>();
+  private readonly waitQueue: Array<() => void> = [];
   private activeTasks = 0;
 
   constructor(private readonly config: RuntimeConfig) {}
@@ -113,15 +114,33 @@ export class SessionStore {
     return removed;
   }
 
-  acquireTaskSlot(): void {
-    if (this.activeTasks >= this.config.maxConcurrentTasks) {
-      throw new Error(`Concurrency limit reached (${this.config.maxConcurrentTasks} active browser task). Retry shortly.`);
+  async acquireTaskSlot(queueTimeoutMs = 15_000): Promise<void> {
+    if (this.activeTasks < this.config.maxConcurrentTasks) {
+      this.activeTasks += 1;
+      return;
     }
-    this.activeTasks += 1;
+
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const idx = this.waitQueue.indexOf(grant);
+        if (idx >= 0) this.waitQueue.splice(idx, 1);
+        reject(new Error(`Task queue timed out after ${queueTimeoutMs}ms waiting for an execution slot.`));
+      }, queueTimeoutMs);
+
+      const grant = () => {
+        clearTimeout(timer);
+        this.activeTasks += 1;
+        resolve();
+      };
+
+      this.waitQueue.push(grant);
+    });
   }
 
   releaseTaskSlot(): void {
     this.activeTasks = Math.max(0, this.activeTasks - 1);
+    const next = this.waitQueue.shift();
+    if (next) next();
   }
 
   getStats(): { activeSessions: number; activeTabs: number; activeTasks: number } {
