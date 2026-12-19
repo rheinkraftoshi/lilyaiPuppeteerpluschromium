@@ -17,7 +17,11 @@ interface ToolMenuDrawerProps {
 const CATEGORIES: McpToolDescriptor['category'][] = [
   'Navigation',
   'Interaction',
+  'Forms',
   'Information',
+  'Page Content',
+  'Diagnostics',
+  'Advanced',
   'Tab Management',
   'Session Management',
 ];

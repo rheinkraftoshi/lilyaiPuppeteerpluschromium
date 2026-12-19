@@ -40,12 +40,16 @@ export async function gotoValidated(
   }
 }
 
-/** Runs a click/keypress and, if it triggers a top-level navigation, waits for that page to load. */
+/**
+ * Runs a click/keypress and, if it triggers a top-level navigation, waits for that page to load.
+ * If the action opens a JavaScript dialog, the page is blocked until the dialog is handled, so we
+ * return early with `dialogPending: true`; the caller should use browser_handle_dialog next.
+ */
 export async function runWithNavigationWait(
   tab: InternalTab,
   config: RuntimeConfig,
   action: () => Promise<void>,
-): Promise<{ navigated: boolean }> {
+): Promise<{ navigated: boolean; dialogPending: boolean }> {
   const page = tab.page;
   let navigationStarted = false;
   const onNavigated = (frame: unknown) => {
@@ -59,15 +63,24 @@ export async function runWithNavigationWait(
     .then(() => true)
     .catch(() => false);
 
+  const dialogWait = tab.events.waitForDialog();
   try {
-    await action();
+    const actionPromise = action().then(() => 'done' as const);
+    // If we stop waiting because a dialog opened, the action settles later; never leave it unhandled.
+    actionPromise.catch(() => undefined);
+
+    const first = await Promise.race([actionPromise, dialogWait.promise.then(() => 'dialog' as const)]);
+    if (first === 'dialog') return { navigated: false, dialogPending: true };
+
     await sleep(NAVIGATION_PROBE_MS);
+    if (tab.events.hasPendingDialog) return { navigated: false, dialogPending: true };
     const navigated = navigationStarted ? await loaded : false;
 
     const blocked = tab.guard.takeBlocked();
     if (blocked) throw new SsrfBlockedError(blocked);
-    return { navigated };
+    return { navigated, dialogPending: false };
   } finally {
+    dialogWait.cancel();
     page.off('framenavigated', onNavigated);
   }
 }

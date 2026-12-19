@@ -39,3 +39,16 @@ services:
         value: "380"
       - key: ALLOW_LOCAL_SANDBOX
         value: "true"
+      # Optional tools. Evaluate and cookie/storage access are off unless you turn them on.
+      - key: ALLOW_EVALUATE
+        value: "false"
+      - key: ALLOW_COOKIE_ACCESS
+        value: "false"
+      - key: ALLOW_UPLOADS
+        value: "true"
+      # Calls queue for an execution slot (one at a time on 512 MB); wait_for can hold a slot for up to 30 s.
+      - key: TASK_QUEUE_TIMEOUT_MS
+        value: "45000"
+      # Browser origins allowed to call /mcp. "*" is fine for token-authenticated MCP clients; restrict if a web app calls it.
+      - key: ALLOWED_ORIGINS
+        value: "*"
