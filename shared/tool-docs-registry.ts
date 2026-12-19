@@ -1,4 +1,5 @@
 import { McpToolName } from './mcp-protocol-types.js';
+import { advancedDocs } from './tool-docs-advanced.js';
 import { navigationAndInteractionDocs } from './tool-docs-core.js';
 import { infoTabAndSessionDocs } from './tool-docs-tabs-sessions.js';
 import { ToolDocumentation } from './tool-documentation.js';
@@ -8,6 +9,7 @@ export type { ToolDocumentation, ToolParamDoc, ToolReturnDoc } from './tool-docu
 const ALL_DOCS: ToolDocumentation[] = [
   ...navigationAndInteractionDocs,
   ...infoTabAndSessionDocs,
+  ...advancedDocs,
 ];
 
 const DOC_MAP = new Map<McpToolName, ToolDocumentation>(
