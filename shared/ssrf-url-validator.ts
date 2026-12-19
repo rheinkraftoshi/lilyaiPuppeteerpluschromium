@@ -43,6 +43,15 @@ function isPrivateIpv6(ip: string): boolean {
   return false;
 }
 
+/** True for loopback, private, link-local, CGNAT, unique-local and cloud-metadata addresses (IPv4 or IPv6). */
+export function isPrivateAddress(ip: string): boolean {
+  const bare = ip.replace(/^\[|\]$/g, '');
+  const kind = net.isIP(bare);
+  if (kind === 4) return isPrivateIpv4(bare);
+  if (kind === 6) return isPrivateIpv6(bare);
+  return true;
+}
+
 export function validateNavigationTarget(rawUrl: string, allowLocalSandbox = true): UrlValidationResult {
   const trimmed = rawUrl.trim();
   if (!trimmed) {

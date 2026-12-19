@@ -12,6 +12,27 @@ export interface RuntimeConfig {
   maxConcurrentTasks: number;
   maxSessions: number;
   allowLocalSandbox: boolean;
+  /** Absolute path to the Chromium/Chrome binary. null = auto-detect common locations. */
+  chromiumExecutablePath: string | null;
+  /** Adds --no-sandbox. Usually required inside Docker on Render (no user namespaces). */
+  chromiumNoSandbox: boolean;
+  /** Extra Chromium command-line flags (space separated in CHROMIUM_EXTRA_ARGS). */
+  chromiumExtraArgs: string[];
+  /** Refuse new sessions (and restart when idle) above this total Chromium RSS. 0 disables the check. */
+  chromiumMaxRssMb: number;
+  /** Origins allowed to call /mcp from a browser. ['*'] allows all (default). Non-browser clients are unaffected. */
+  allowedOrigins: string[];
+  /** How long a tool call may wait for an execution slot before failing. */
+  taskQueueTimeoutMs: number;
+  /** Max console/network entries kept per tab. */
+  logBufferSize: number;
+  /** Enables browser_upload_file. */
+  allowUploads: boolean;
+  maxUploadBytes: number;
+  /** Enables browser_evaluate (runs arbitrary JavaScript in the page). Off by default. */
+  allowEvaluate: boolean;
+  /** Enables cookie and web-storage tools (can expose credentials). Off by default. */
+  allowCookieAccess: boolean;
 }
 
 function readPositiveInt(name: string, fallback: number): number {
@@ -19,6 +40,19 @@ function readPositiveInt(name: string, fallback: number): number {
   if (!raw) return fallback;
   const parsed = Number.parseInt(raw, 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function readNonNegativeInt(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+function readBool(name: string, fallback: boolean): boolean {
+  const raw = process.env[name]?.trim().toLowerCase();
+  if (!raw) return fallback;
+  return raw === 'true' || raw === '1' || raw === 'yes';
 }
 
 function resolveOrProvisionApiKey(): string {
@@ -55,5 +89,23 @@ export function loadRuntimeConfig(): RuntimeConfig {
     maxConcurrentTasks: readPositiveInt('MAX_CONCURRENT_TASKS', 1),
     maxSessions: readPositiveInt('MAX_SESSIONS', 10),
     allowLocalSandbox: process.env.ALLOW_LOCAL_SANDBOX !== 'false',
+    chromiumExecutablePath:
+      process.env.PUPPETEER_EXECUTABLE_PATH?.trim() || process.env.CHROMIUM_PATH?.trim() || null,
+    chromiumNoSandbox: readBool('CHROMIUM_NO_SANDBOX', false),
+    chromiumExtraArgs: (process.env.CHROMIUM_EXTRA_ARGS ?? '')
+      .split(/\s+/)
+      .map((a) => a.trim())
+      .filter(Boolean),
+    chromiumMaxRssMb: readNonNegativeInt('CHROMIUM_MAX_RSS_MB', 0),
+    allowedOrigins: (process.env.ALLOWED_ORIGINS ?? '*')
+      .split(',')
+      .map((o) => o.trim())
+      .filter(Boolean),
+    taskQueueTimeoutMs: readPositiveInt('TASK_QUEUE_TIMEOUT_MS', 45_000),
+    logBufferSize: readPositiveInt('LOG_BUFFER_SIZE', 200),
+    allowUploads: readBool('ALLOW_UPLOADS', true),
+    maxUploadBytes: readPositiveInt('MAX_UPLOAD_BYTES', 5 * 1024 * 1024),
+    allowEvaluate: readBool('ALLOW_EVALUATE', false),
+    allowCookieAccess: readBool('ALLOW_COOKIE_ACCESS', false),
   };
 }

@@ -29,6 +29,7 @@ export class MetricsRegistry {
   snapshot(dispatcher: BrowserWorkerDispatcher): GatewayMetricsSnapshot {
     const mem = process.memoryUsage();
     const storeStats = dispatcher.store.getStats();
+    const chromium = dispatcher.store.chromium.status();
     return {
       uptimeSeconds: Math.floor((Date.now() - this.startedAt) / 1000),
       totalRequests: this.totalRequests,
@@ -41,7 +42,14 @@ export class MetricsRegistry {
       activeTasks: storeStats.activeTasks,
       memoryRssMb: Math.round((mem.rss / 1024 / 1024) * 10) / 10,
       memoryHeapUsedMb: Math.round((mem.heapUsed / 1024 / 1024) * 10) / 10,
-      workerStatus: 'healthy',
+      chromiumRssMb: chromium.rssMb,
+      chromium: {
+        state: chromium.state,
+        version: chromium.version,
+        launches: chromium.launches,
+        lastError: chromium.lastError,
+      },
+      workerStatus: chromium.state === 'failed' ? 'degraded' : 'healthy',
     };
   }
 }

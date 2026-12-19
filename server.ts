@@ -35,7 +35,14 @@ async function bootstrap(): Promise<void> {
   const shutdown = (signal: string) => {
     console.log(`[LilyAi Browser MCP] Received ${signal}, shutting down gracefully...`);
     clearInterval(cleanupTimer);
-    server.close(() => process.exit(0));
+    const forceExit = setTimeout(() => process.exit(1), 10_000);
+    forceExit.unref();
+    server.close();
+    server.closeAllConnections();
+    store
+      .shutdown()
+      .catch((err) => console.error('[LilyAi Browser MCP] Error while closing Chromium:', err))
+      .finally(() => process.exit(0));
   };
 
   process.on('SIGINT', () => shutdown('SIGINT'));

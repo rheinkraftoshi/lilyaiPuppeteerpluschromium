@@ -1,14 +1,60 @@
 import crypto from 'node:crypto';
-import { BrowserSessionSummary, BrowserTabState } from '../shared/mcp-protocol-types.js';
+import type { BrowserContext, Page } from 'puppeteer-core';
+import { BrowserSessionSummary } from '../shared/mcp-protocol-types.js';
 import { RuntimeConfig } from '../shared/runtime-config.js';
-import { resolveSandboxPage } from './sandbox-pages.js';
+import { ChromiumManager } from './chromium-manager.js';
+import { attachTabEvents, TabEvents } from './page-events.js';
+import { gotoValidated } from './page-navigation.js';
+import { PageGuard, installRequestGuard } from './request-guard.js';
+import { fromPublicSandboxUrl } from './sandbox-pages.js';
+import { removeUploadDir } from './upload-storage.js';
+
+export interface InternalTab {
+  tabId: string;
+  page: Page;
+  guard: PageGuard;
+  /** Console, network and dialog state for this tab. */
+  events: TabEvents;
+  /** Cached so session summaries stay synchronous; refreshed after every tool action. */
+  title: string;
+  scrollY: number;
+  lastInteraction: string | null;
+  updatedAt: number;
+}
 
 export interface InternalSession {
   sessionId: string;
   createdAt: number;
   lastActivityAt: number;
   activeTabId: string;
-  tabs: Map<string, BrowserTabState>;
+  /** One incognito browser context per session: cookies and storage are never shared. */
+  context: BrowserContext;
+  tabs: Map<string, InternalTab>;
+}
+
+export interface SessionStoreCallbacks {
+  onSubresourceBlocked?: () => void;
+}
+
+export function currentTabUrl(tab: InternalTab): string {
+  return fromPublicSandboxUrl(tab.page.url());
+}
+
+export async function refreshTab(tab: InternalTab, interaction?: string): Promise<void> {
+  // A pending JavaScript dialog freezes page scripts: reading title/scroll would hang until it closes.
+  if (tab.events.hasPendingDialog) {
+    if (interaction) tab.lastInteraction = interaction;
+    tab.updatedAt = Date.now();
+    return;
+  }
+  try {
+    tab.title = await tab.page.title();
+    tab.scrollY = Math.round(await tab.page.evaluate(() => window.scrollY));
+  } catch {
+    // Page may be mid-navigation or closed; keep the previous cached values.
+  }
+  if (interaction) tab.lastInteraction = interaction;
+  tab.updatedAt = Date.now();
 }
 
 export class SessionStore {
@@ -16,44 +62,83 @@ export class SessionStore {
   private readonly waitQueue: Array<() => void> = [];
   private activeTasks = 0;
 
-  constructor(private readonly config: RuntimeConfig) {}
+  constructor(
+    private readonly config: RuntimeConfig,
+    public readonly chromium: ChromiumManager,
+    private readonly callbacks: SessionStoreCallbacks = {},
+  ) {
+    // If Chromium dies, every browser context died with it: drop the sessions so callers get a
+    // clear "not found" error and can create a new one (Chromium relaunches on demand).
+    chromium.onDisconnected(() => this.invalidateAll());
+  }
 
-  createSession(initialPage?: { url: string; title: string; html: string }): InternalSession {
+  async createSession(initialUrl?: string): Promise<InternalSession> {
     this.cleanupExpiredSessions();
     if (this.sessions.size >= this.config.maxSessions) {
       throw new Error(`Maximum concurrent sessions (${this.config.maxSessions}) reached.`);
     }
+    await this.enforceMemoryLimit();
 
-    const sessionId = `sess_${crypto.randomUUID().slice(0, 8)}`;
-    const tabId = `tab_${crypto.randomUUID().slice(0, 6)}`;
-    const fallback = resolveSandboxPage('sandbox://welcome')!;
-    const seed = initialPage ?? fallback;
+    const browser = await this.chromium.getBrowser();
+    const context = await browser.createBrowserContext();
     const now = Date.now();
-
-    const tab: BrowserTabState = {
-      tabId,
-      url: seed.url,
-      title: seed.title,
-      html: seed.html,
-      history: [seed.url],
-      historyIndex: 0,
-      scrollY: 0,
-      inputValues: {},
-      selectedValues: {},
-      lastInteraction: null,
-      updatedAt: now,
-    };
-
     const session: InternalSession = {
-      sessionId,
+      sessionId: `sess_${crypto.randomUUID().slice(0, 8)}`,
       createdAt: now,
       lastActivityAt: now,
-      activeTabId: tabId,
-      tabs: new Map([[tabId, tab]]),
+      activeTabId: '',
+      context,
+      tabs: new Map(),
     };
 
-    this.sessions.set(sessionId, session);
+    try {
+      const tab = await this.openTab(session, initialUrl);
+      session.activeTabId = tab.tabId;
+    } catch (err) {
+      await context.close().catch(() => undefined);
+      throw err;
+    }
+
+    this.sessions.set(session.sessionId, session);
     return session;
+  }
+
+  /** Opens a tab in the session. Without a URL it shows the built-in sandbox welcome page. */
+  async openTab(session: InternalSession, url?: string): Promise<InternalTab> {
+    const page = await session.context.newPage();
+    let tab: InternalTab | undefined;
+    try {
+      page.setDefaultTimeout(this.config.navigationTimeoutMs);
+      page.setDefaultNavigationTimeout(this.config.navigationTimeoutMs);
+      const guard = await installRequestGuard(page, {
+        allowLocalSandbox: this.config.allowLocalSandbox,
+        onSubresourceBlocked: this.callbacks.onSubresourceBlocked,
+      });
+
+      const events = attachTabEvents(page, this.config.logBufferSize);
+      tab = {
+        tabId: `tab_${crypto.randomUUID().slice(0, 6)}`,
+        page,
+        guard,
+        events,
+        title: '',
+        scrollY: 0,
+        lastInteraction: null,
+        updatedAt: Date.now(),
+      };
+
+      const target = url ?? (this.config.allowLocalSandbox ? 'sandbox://welcome' : undefined);
+      if (target) await gotoValidated(tab, target, this.config);
+      await refreshTab(tab, target ? `navigate:${target}` : undefined);
+
+      session.tabs.set(tab.tabId, tab);
+      session.activeTabId = tab.tabId;
+      return tab;
+    } catch (err) {
+      tab?.events.dispose();
+      await page.close().catch(() => undefined);
+      throw err;
+    }
   }
 
   getSession(sessionId: string): InternalSession {
@@ -66,11 +151,15 @@ export class SessionStore {
     return session;
   }
 
-  closeSession(sessionId: string): boolean {
-    return this.sessions.delete(sessionId);
+  async closeSession(sessionId: string): Promise<boolean> {
+    const session = this.sessions.get(sessionId);
+    if (!session) return false;
+    this.sessions.delete(sessionId);
+    await this.disposeSession(session);
+    return true;
   }
 
-  getTab(sessionId: string, tabId?: string): { session: InternalSession; tab: BrowserTabState } {
+  getTab(sessionId: string, tabId?: string): { session: InternalSession; tab: InternalTab } {
     const session = this.getSession(sessionId);
     const resolvedId = tabId ?? session.activeTabId;
     const tab = session.tabs.get(resolvedId);
@@ -89,7 +178,7 @@ export class SessionStore {
       activeTabId: session.activeTabId,
       tabs: Array.from(session.tabs.values()).map((t) => ({
         tabId: t.tabId,
-        url: t.url,
+        url: currentTabUrl(t),
         title: t.title,
         scrollY: t.scrollY,
         updatedAt: t.updatedAt,
@@ -108,10 +197,52 @@ export class SessionStore {
     for (const [id, session] of this.sessions.entries()) {
       if (now - session.lastActivityAt > this.config.sessionIdleTimeoutMs) {
         this.sessions.delete(id);
+        void this.disposeSession(session);
         removed += 1;
       }
     }
     return removed;
+  }
+
+  private invalidateAll(): void {
+    for (const session of this.sessions.values()) {
+      this.disposeTabEvents(session);
+      void removeUploadDir(session.sessionId);
+    }
+    this.sessions.clear();
+  }
+
+  private disposeTabEvents(session: InternalSession): void {
+    for (const tab of session.tabs.values()) tab.events.dispose();
+  }
+
+  private async disposeSession(session: InternalSession): Promise<void> {
+    this.disposeTabEvents(session);
+    await session.context.close().catch(() => undefined);
+    await removeUploadDir(session.sessionId);
+  }
+
+  /** Memory safeguard: refuse new sessions while Chromium is over budget; recycle it when idle. */
+  private async enforceMemoryLimit(): Promise<void> {
+    const limit = this.config.chromiumMaxRssMb;
+    if (limit <= 0) return;
+    const rss = await this.chromium.measureRssMb();
+    if (rss === null || rss <= limit) return;
+
+    if (this.sessions.size === 0) {
+      await this.chromium.close(); // relaunched lazily by the next getBrowser()
+      return;
+    }
+    throw new Error(
+      `Chromium memory (${rss} MB) is above the configured limit (${limit} MB). Close a session and retry.`,
+    );
+  }
+
+  async shutdown(): Promise<void> {
+    const sessions = Array.from(this.sessions.values());
+    this.sessions.clear();
+    await Promise.all(sessions.map((s) => this.disposeSession(s)));
+    await this.chromium.close();
   }
 
   async acquireTaskSlot(queueTimeoutMs = 15_000): Promise<void> {

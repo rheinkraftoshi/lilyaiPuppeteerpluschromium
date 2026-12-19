@@ -1,0 +1,54 @@
+# Render Blueprint: one Docker web service running the gateway and a real Chromium (via Puppeteer).
+#
+# Memory: Chromium is heavy. Budget roughly 150-300 MB per active session on top of ~200 MB idle.
+# The 512 MB "starter" plan is the practical minimum; use "standard" (2 GB) for several sessions.
+# The free plan sleeps when idle and is too small to run Chromium reliably, so it is not used here.
+services:
+  - type: web
+    name: lilyai-browser-mcp
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: starter
+    region: oregon
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Render injects PORT itself; the server binds to it.
+      - key: LILY_API_KEY
+        generateValue: true # shown in the Render dashboard; send it as "Authorization: Bearer <key>"
+      - key: PUPPETEER_EXECUTABLE_PATH
+        value: /usr/bin/chromium
+      - key: CHROMIUM_NO_SANDBOX
+        value: "true"
+      # Resource limits sized for 512 MB. Raise them together with the plan.
+      - key: MAX_SESSIONS
+        value: "2"
+      - key: MAX_TABS_PER_SESSION
+        value: "3"
+      - key: MAX_CONCURRENT_TASKS
+        value: "1"
+      - key: SESSION_IDLE_TIMEOUT_MS
+        value: "300000"
+      - key: NAVIGATION_TIMEOUT_MS
+        value: "30000"
+      # Refuse new sessions (and recycle Chromium when idle) above this total Chromium RSS.
+      - key: CHROMIUM_MAX_RSS_MB
+        value: "380"
+      - key: ALLOW_LOCAL_SANDBOX
+        value: "true"
+      # Optional tools. Evaluate and cookie/storage access are off unless you turn them on.
+      - key: ALLOW_EVALUATE
+        value: "false"
+      - key: ALLOW_COOKIE_ACCESS
+        value: "false"
+      - key: ALLOW_UPLOADS
+        value: "true"
+      # Calls queue for an execution slot (one at a time on 512 MB); wait_for can hold a slot for up to 30 s.
+      - key: TASK_QUEUE_TIMEOUT_MS
+        value: "45000"
+      # Browser origins allowed to call /mcp. "*" is fine for token-authenticated MCP clients; restrict if a web app calls it.
+      - key: ALLOWED_ORIGINS
+        value: "*"
