@@ -74,14 +74,19 @@ export const navigationAndInteractionDocs: ToolDocumentation[] = [
     parameters: [
       { name: 'sessionId', type: 'string', required: true, description: 'Identifier of the active browser context.' },
       { name: 'tabId', type: 'string', required: false, description: 'Target tab identifier. Defaults to the active tab.' },
-      { name: 'selector', type: 'string', required: true, description: 'Valid CSS selector targeting the interactive element.' },
+      { name: 'selector', type: 'string', required: false, description: 'CSS selector (or Puppeteer selector such as text/Sign in). Provide selector or ref.' },
+      { name: 'ref', type: 'string', required: false, description: 'Element ref from browser_snapshot (for example e12). Takes precedence over selector.' },
     ],
     returns: [
-      { field: 'clicked', type: 'string', description: 'Selector that was activated.' },
+      { field: 'clicked', type: 'string', description: 'Selector or ref that was activated.' },
+      { field: 'dialog', type: 'object', description: 'Present when the click opened a JavaScript dialog; resolve it with browser_handle_dialog.' },
       { field: 'navigatedTo', type: 'string', description: 'New URL if the element triggered navigation.' },
       { field: 'tagName', type: 'string', description: 'HTML tag name of the clicked element.' },
     ],
-    notes: ['Any href or form action triggered by a click undergoes SSRF URL validation before loading.'],
+    notes: [
+      'Any href or form action triggered by a click undergoes SSRF URL validation before loading.',
+      'Prefer refs from browser_snapshot over hand-written selectors.',
+    ],
   },
   {
     name: 'browser_type',
@@ -91,12 +96,13 @@ export const navigationAndInteractionDocs: ToolDocumentation[] = [
     parameters: [
       { name: 'sessionId', type: 'string', required: true, description: 'Identifier of the active browser context.' },
       { name: 'tabId', type: 'string', required: false, description: 'Target tab identifier. Defaults to the active tab.' },
-      { name: 'selector', type: 'string', required: true, description: 'CSS selector for the target text field.' },
+      { name: 'selector', type: 'string', required: false, description: 'CSS selector for the target text field. Provide selector or ref.' },
+      { name: 'ref', type: 'string', required: false, description: 'Element ref from browser_snapshot (for example e12). Takes precedence over selector.' },
       { name: 'text', type: 'string', required: true, description: 'Character sequence to write into the field.' },
       { name: 'clearFirst', type: 'boolean', required: false, description: 'When true, clears the current value before typing.' },
     ],
     returns: [
-      { field: 'selector', type: 'string', description: 'Target input selector.' },
+      { field: 'target', type: 'string', description: 'Selector or ref that was filled.' },
       { field: 'valueLength', type: 'number', description: 'Total character count stored in the field.' },
     ],
     notes: ['Persists updated input state inside the isolated tab context for subsequent DOM reads or snapshots.'],
@@ -125,11 +131,12 @@ export const navigationAndInteractionDocs: ToolDocumentation[] = [
     parameters: [
       { name: 'sessionId', type: 'string', required: true, description: 'Identifier of the active browser context.' },
       { name: 'tabId', type: 'string', required: false, description: 'Target tab identifier. Defaults to the active tab.' },
-      { name: 'selector', type: 'string', required: true, description: 'CSS selector for the <select> element.' },
+      { name: 'selector', type: 'string', required: false, description: 'CSS selector for the <select> element. Provide selector or ref.' },
+      { name: 'ref', type: 'string', required: false, description: 'Element ref from browser_snapshot (for example e12). Takes precedence over selector.' },
       { name: 'value', type: 'string', required: true, description: 'Option value attribute to mark as selected.' },
     ],
     returns: [
-      { field: 'selector', type: 'string', description: 'Target select element selector.' },
+      { field: 'target', type: 'string', description: 'Selector or ref of the select element.' },
       { field: 'selectedValue', type: 'string', description: 'Active option value after selection.' },
     ],
     notes: ['Returns a validation error if no <option> with the given value exists in the target element.'],

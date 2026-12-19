@@ -10,6 +10,7 @@ export const infoTabAndSessionDocs: ToolDocumentation[] = [
       { name: 'sessionId', type: 'string', required: true, description: 'Identifier of the active browser context.' },
       { name: 'tabId', type: 'string', required: false, description: 'Target tab identifier. Defaults to the active tab.' },
       { name: 'selector', type: 'string', required: false, description: 'Optional CSS selector to scope text extraction.' },
+      { name: 'ref', type: 'string', required: false, description: 'Element ref from browser_snapshot (for example e12). Takes precedence over selector.' },
     ],
     returns: [
       { field: 'url', type: 'string', description: 'Current URL of the inspected tab.' },
@@ -26,6 +27,7 @@ export const infoTabAndSessionDocs: ToolDocumentation[] = [
       { name: 'sessionId', type: 'string', required: true, description: 'Identifier of the active browser context.' },
       { name: 'tabId', type: 'string', required: false, description: 'Target tab identifier. Defaults to the active tab.' },
       { name: 'selector', type: 'string', required: false, description: 'Optional CSS selector to inspect a DOM subtree.' },
+      { name: 'ref', type: 'string', required: false, description: 'Element ref from browser_snapshot (for example e12). Takes precedence over selector.' },
       { name: 'maxLength', type: 'number', required: false, description: 'Maximum character length returned. Defaults to 20,000.' },
     ],
     returns: [
@@ -51,13 +53,16 @@ export const infoTabAndSessionDocs: ToolDocumentation[] = [
   },
   {
     name: 'browser_screenshot',
-    title: 'Capture Viewport Snapshot',
+    title: 'Capture Screenshot',
     category: 'Information',
-    summary: 'Renders a visual snapshot of the current tab viewport including page title, URL, text preview, scroll offset, and input state.',
+    summary: 'Captures a real PNG screenshot of the viewport, the full page, a single element, or the viewport annotated with browser_snapshot refs.',
     parameters: [
       { name: 'sessionId', type: 'string', required: true, description: 'Identifier of the active browser context.' },
       { name: 'tabId', type: 'string', required: false, description: 'Target tab identifier. Defaults to the active tab.' },
-      { name: 'fullPage', type: 'boolean', required: false, description: 'When true, expands snapshot height to capture more content.' },
+      { name: 'fullPage', type: 'boolean', required: false, description: 'Capture the entire scrollable page instead of the viewport.' },
+      { name: 'selector', type: 'string', required: false, description: 'Capture only this element (CSS or Puppeteer selector).' },
+      { name: 'ref', type: 'string', required: false, description: 'Capture only the element with this browser_snapshot ref.' },
+      { name: 'annotate', type: 'boolean', required: false, description: 'Draw each visible interactive element\'s ref on the viewport screenshot (also assigns fresh refs).' },
     ],
     returns: [
       { field: 'format', type: 'string', description: 'MIME type of the captured snapshot image.' },
