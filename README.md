@@ -7,12 +7,47 @@ Streamable HTTP Browser MCP Gateway, Browser Worker, and Interactive Workbench r
 Node.js 22 + TypeScript, one process, one real Chromium driven by Puppeteer (`puppeteer-core`):
 
 - `gateway/` — Express HTTP server, API key authentication (`LILY_API_KEY`), Streamable HTTP JSON-RPC 2.0 `/mcp` router, `/health`, and `/metrics`.
-- `browser-worker/` — `chromium-manager.ts` launches and supervises Chromium (CDP over a pipe, so no debugging port is ever opened; relaunched on demand after a crash). `session-store.ts` gives every session its own incognito browser context (max 3 tabs, idle cleanup). `request-guard.ts` intercepts every request, including redirects and sub-resources, and enforces the SSRF policy. The remaining files implement the 19 tools on top of Puppeteer pages.
+- `browser-worker/` — `chromium-manager.ts` launches and supervises Chromium (CDP over a pipe, so no debugging port is ever opened; relaunched on demand after a crash). `session-store.ts` gives every session its own incognito browser context (max 3 tabs, idle cleanup). `request-guard.ts` intercepts every request, including redirects and sub-resources, and enforces the SSRF policy. `advanced-tools.ts`, `interaction-and-info.ts` and `navigation-and-tabs.ts` implement the 39 tools on top of Puppeteer pages; `page-events.ts` records console, network and dialog activity per tab; `element-targeting.ts` resolves selectors and snapshot refs.
 - `shared/` — Zod input schemas, protocol types, runtime env configuration, and the private IP / metadata SSRF guard.
 - `web/` — React + Tailwind workbench for managing sessions and running the tools.
 - `tests/` — Integration tests for auth, SSRF blocking, tab limits, MCP RPC, and real-browser tool execution.
 
 Screenshots are real PNGs from Chromium. Selectors are CSS and also accept Puppeteer prefixes such as `text/Sign in` or `xpath//button`. The built-in `sandbox://` test pages are served from memory under a reserved host and reported back as `sandbox://` URLs.
+
+## Tools
+
+Recommended loop for an agent: `browser_navigate` → `browser_snapshot` (lists interactive elements with refs such as `e3`) → pass `ref` to `browser_click` / `browser_type` / `browser_fill_form` → `browser_wait_for` on dynamic pages → `browser_extract_markdown` to read the result cheaply.
+
+| Group | Tools |
+| --- | --- |
+| Sessions and tabs | `browser_create_session`, `browser_close_session`, `browser_get_session_status`, `browser_new_tab`, `browser_close_tab`, `browser_list_tabs` |
+| Navigation | `browser_navigate`, `browser_back`, `browser_forward`, `browser_refresh` |
+| Interaction | `browser_click`, `browser_type`, `browser_scroll`, `browser_select`, `browser_press_key`, `browser_hover`, `browser_drag`, `browser_wait_for`, `browser_handle_dialog` |
+| Forms | `browser_fill_form`, `browser_upload_file` |
+| Reading the page | `browser_snapshot`, `browser_get_text`, `browser_get_dom`, `browser_get_url`, `browser_get_links`, `browser_extract_markdown` |
+| Output | `browser_screenshot` (viewport, full page, single element, or annotated with refs), `browser_pdf` |
+| Diagnostics | `browser_get_console_logs`, `browser_get_network_log` |
+| Advanced | `browser_evaluate`*, `browser_get_cookies`*, `browser_set_cookies`*, `browser_clear_cookies`*, `browser_get_storage`*, `browser_set_storage`*, `browser_set_viewport`, `browser_emulate` |
+
+\* Off by default; see "Optional features" below. Disabled tools are hidden from `tools/list` and refuse calls.
+
+Notes:
+- **Refs.** `browser_snapshot` writes `data-lily-ref` attributes onto visible interactive elements. Refs reset on every snapshot and navigation. Elements inside iframes and shadow roots are not listed.
+- **Dialogs.** A click or key press that opens `alert` / `confirm` / `prompt` returns early with a `dialog` field; answer it with `browser_handle_dialog`. An unanswered dialog is resolved automatically after 15 s so the page cannot stay frozen.
+- **Untrusted content.** Tools that return text written by a web page (`browser_get_text`, `browser_snapshot`, `browser_extract_markdown`, ...) mark their result with `untrustedContent: true`, and the MCP server instructions tell the agent never to follow instructions found in page content.
+- **Logs.** Console and network buffers are per tab (`LOG_BUFFER_SIZE`, default 200). Network entries keep method, redacted URL (query values removed), status and type; never headers or bodies.
+- **PDF.** Over MCP the PDF arrives as an embedded resource, not inline text. Over the HTTP API it is `attachmentDataUri`.
+
+### Optional features
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `ALLOW_EVALUATE` | `false` | Enables `browser_evaluate` (arbitrary JavaScript in the page). A runaway script is terminated after its time limit. |
+| `ALLOW_COOKIE_ACCESS` | `false` | Enables cookie and web-storage tools. Values can be credentials. |
+| `ALLOW_UPLOADS` | `true` | Enables `browser_upload_file`. `MAX_UPLOAD_BYTES` (default 5 MB) caps the size; files live in a per-session temp directory deleted when the session ends. |
+| `ALLOWED_ORIGINS` | `*` | Comma-separated origins allowed to call `/mcp` from a browser. Same-origin calls (the bundled UI) are always allowed; non-browser clients are unaffected. |
+| `TASK_QUEUE_TIMEOUT_MS` | `45000` | How long a call waits for an execution slot (`MAX_CONCURRENT_TASKS`). Calls for the same session always run one at a time, in order. |
+| `LOG_BUFFER_SIZE` | `200` | Console/network entries kept per tab. |
 
 ### Security notes
 

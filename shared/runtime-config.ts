@@ -20,6 +20,19 @@ export interface RuntimeConfig {
   chromiumExtraArgs: string[];
   /** Refuse new sessions (and restart when idle) above this total Chromium RSS. 0 disables the check. */
   chromiumMaxRssMb: number;
+  /** Origins allowed to call /mcp from a browser. ['*'] allows all (default). Non-browser clients are unaffected. */
+  allowedOrigins: string[];
+  /** How long a tool call may wait for an execution slot before failing. */
+  taskQueueTimeoutMs: number;
+  /** Max console/network entries kept per tab. */
+  logBufferSize: number;
+  /** Enables browser_upload_file. */
+  allowUploads: boolean;
+  maxUploadBytes: number;
+  /** Enables browser_evaluate (runs arbitrary JavaScript in the page). Off by default. */
+  allowEvaluate: boolean;
+  /** Enables cookie and web-storage tools (can expose credentials). Off by default. */
+  allowCookieAccess: boolean;
 }
 
 function readPositiveInt(name: string, fallback: number): number {
@@ -84,5 +97,15 @@ export function loadRuntimeConfig(): RuntimeConfig {
       .map((a) => a.trim())
       .filter(Boolean),
     chromiumMaxRssMb: readNonNegativeInt('CHROMIUM_MAX_RSS_MB', 0),
+    allowedOrigins: (process.env.ALLOWED_ORIGINS ?? '*')
+      .split(',')
+      .map((o) => o.trim())
+      .filter(Boolean),
+    taskQueueTimeoutMs: readPositiveInt('TASK_QUEUE_TIMEOUT_MS', 45_000),
+    logBufferSize: readPositiveInt('LOG_BUFFER_SIZE', 200),
+    allowUploads: readBool('ALLOW_UPLOADS', true),
+    maxUploadBytes: readPositiveInt('MAX_UPLOAD_BYTES', 5 * 1024 * 1024),
+    allowEvaluate: readBool('ALLOW_EVALUATE', false),
+    allowCookieAccess: readBool('ALLOW_COOKIE_ACCESS', false),
   };
 }

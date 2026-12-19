@@ -17,11 +17,40 @@ export type McpToolName =
   | 'browser_list_tabs'
   | 'browser_create_session'
   | 'browser_close_session'
-  | 'browser_get_session_status';
+  | 'browser_get_session_status'
+  | 'browser_snapshot'
+  | 'browser_wait_for'
+  | 'browser_fill_form'
+  | 'browser_hover'
+  | 'browser_drag'
+  | 'browser_upload_file'
+  | 'browser_handle_dialog'
+  | 'browser_get_links'
+  | 'browser_extract_markdown'
+  | 'browser_get_console_logs'
+  | 'browser_get_network_log'
+  | 'browser_pdf'
+  | 'browser_evaluate'
+  | 'browser_get_cookies'
+  | 'browser_set_cookies'
+  | 'browser_clear_cookies'
+  | 'browser_get_storage'
+  | 'browser_set_storage'
+  | 'browser_set_viewport'
+  | 'browser_emulate';
 
 export interface McpToolDescriptor {
   name: McpToolName;
-  category: 'Navigation' | 'Interaction' | 'Information' | 'Tab Management' | 'Session Management';
+  category:
+    | 'Navigation'
+    | 'Interaction'
+    | 'Forms'
+    | 'Information'
+    | 'Page Content'
+    | 'Diagnostics'
+    | 'Advanced'
+    | 'Tab Management'
+    | 'Session Management';
   description: string;
   inputSchema: Record<string, unknown>;
 }
@@ -88,6 +117,9 @@ export interface ToolExecutionResult {
   tabId?: string;
   data?: Record<string, unknown>;
   screenshotDataUri?: string;
+  /** Non-image binary output (for example a PDF) as a data URI. */
+  attachmentDataUri?: string;
+  attachmentName?: string;
   error?: string;
   durationMs: number;
 }

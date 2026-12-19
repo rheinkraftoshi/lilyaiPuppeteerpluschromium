@@ -17,8 +17,39 @@ export interface GatewayContext {
   store: SessionStore;
 }
 
-function mcpCorsMiddleware(req: Request, res: Response, next: NextFunction): void {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+/**
+ * With ALLOWED_ORIGINS unset the endpoint answers any origin ('*'): requests are authenticated by a
+ * bearer key, not by cookies, so a wildcard does not expose ambient credentials. Set
+ * ALLOWED_ORIGINS=https://a.example,https://b.example to restrict browser callers instead.
+ */
+function createMcpCorsMiddleware(allowedOrigins: string[]) {
+  const allowAll = allowedOrigins.includes('*');
+  return function mcpCorsMiddleware(req: Request, res: Response, next: NextFunction): void {
+    const origin = req.headers.origin;
+    if (allowAll) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    } else {
+      res.setHeader('Vary', 'Origin');
+      const sameOrigin = (() => {
+        try {
+          return Boolean(origin) && new URL(origin as string).host === req.headers.host;
+        } catch {
+          return false;
+        }
+      })();
+      if (origin && (sameOrigin || allowedOrigins.includes(origin))) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+      } else if (origin) {
+        // Browser caller from an origin that is not allowed: refuse before auth and tool execution.
+        res.status(403).json({ error: 'Origin not allowed.' });
+        return;
+      }
+    }
+    applyCorsHeaders(req, res, next);
+  };
+}
+
+function applyCorsHeaders(req: Request, res: Response, next: NextFunction): void {
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
   res.setHeader(
     'Access-Control-Allow-Headers',
@@ -34,7 +65,9 @@ function mcpCorsMiddleware(req: Request, res: Response, next: NextFunction): voi
 
 export function createGatewayApp(config: RuntimeConfig): GatewayContext {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  // Bodies are parsed after authentication (below) so unauthenticated callers cannot make us buffer large payloads.
+  const jsonBodyLimitBytes = Math.ceil(config.maxUploadBytes * 1.4) + 256 * 1024;
+  const parseJson = express.json({ limit: jsonBodyLimitBytes });
 
   const metrics = new MetricsRegistry();
   const chromium = new ChromiumManager(config);
@@ -80,7 +113,7 @@ export function createGatewayApp(config: RuntimeConfig): GatewayContext {
     onAuthFailure: () => metrics.incrementAuthFailure(),
   });
 
-  app.use('/mcp', mcpCorsMiddleware, authMiddleware, createMcpHttpRouter(dispatcher, metrics));
+  app.use('/mcp', createMcpCorsMiddleware(config.allowedOrigins), authMiddleware, parseJson, createMcpHttpRouter(dispatcher, metrics));
 
   app.get('/api/overview', (_req, res) => {
     res.json({
@@ -100,7 +133,7 @@ export function createGatewayApp(config: RuntimeConfig): GatewayContext {
     });
   });
 
-  app.post('/api/tools/execute', authMiddleware, async (req, res) => {
+  app.post('/api/tools/execute', authMiddleware, parseJson, async (req, res) => {
     const { tool, arguments: args } = (req.body ?? {}) as { tool?: McpToolName; arguments?: unknown };
     if (!tool) {
       res.status(400).json({ ok: false, error: 'Missing "tool" name in request body.' });
