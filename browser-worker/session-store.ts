@@ -3,14 +3,18 @@ import type { BrowserContext, Page } from 'puppeteer-core';
 import { BrowserSessionSummary } from '../shared/mcp-protocol-types.js';
 import { RuntimeConfig } from '../shared/runtime-config.js';
 import { ChromiumManager } from './chromium-manager.js';
+import { attachTabEvents, TabEvents } from './page-events.js';
 import { gotoValidated } from './page-navigation.js';
 import { PageGuard, installRequestGuard } from './request-guard.js';
 import { fromPublicSandboxUrl } from './sandbox-pages.js';
+import { removeUploadDir } from './upload-storage.js';
 
 export interface InternalTab {
   tabId: string;
   page: Page;
   guard: PageGuard;
+  /** Console, network and dialog state for this tab. */
+  events: TabEvents;
   /** Cached so session summaries stay synchronous; refreshed after every tool action. */
   title: string;
   scrollY: number;
@@ -37,6 +41,12 @@ export function currentTabUrl(tab: InternalTab): string {
 }
 
 export async function refreshTab(tab: InternalTab, interaction?: string): Promise<void> {
+  // A pending JavaScript dialog freezes page scripts: reading title/scroll would hang until it closes.
+  if (tab.events.hasPendingDialog) {
+    if (interaction) tab.lastInteraction = interaction;
+    tab.updatedAt = Date.now();
+    return;
+  }
   try {
     tab.title = await tab.page.title();
     tab.scrollY = Math.round(await tab.page.evaluate(() => window.scrollY));
@@ -96,6 +106,7 @@ export class SessionStore {
   /** Opens a tab in the session. Without a URL it shows the built-in sandbox welcome page. */
   async openTab(session: InternalSession, url?: string): Promise<InternalTab> {
     const page = await session.context.newPage();
+    let tab: InternalTab | undefined;
     try {
       page.setDefaultTimeout(this.config.navigationTimeoutMs);
       page.setDefaultNavigationTimeout(this.config.navigationTimeoutMs);
@@ -104,10 +115,12 @@ export class SessionStore {
         onSubresourceBlocked: this.callbacks.onSubresourceBlocked,
       });
 
-      const tab: InternalTab = {
+      const events = attachTabEvents(page, this.config.logBufferSize);
+      tab = {
         tabId: `tab_${crypto.randomUUID().slice(0, 6)}`,
         page,
         guard,
+        events,
         title: '',
         scrollY: 0,
         lastInteraction: null,
@@ -122,6 +135,7 @@ export class SessionStore {
       session.activeTabId = tab.tabId;
       return tab;
     } catch (err) {
+      tab?.events.dispose();
       await page.close().catch(() => undefined);
       throw err;
     }
@@ -141,7 +155,7 @@ export class SessionStore {
     const session = this.sessions.get(sessionId);
     if (!session) return false;
     this.sessions.delete(sessionId);
-    await session.context.close().catch(() => undefined);
+    await this.disposeSession(session);
     return true;
   }
 
@@ -183,7 +197,7 @@ export class SessionStore {
     for (const [id, session] of this.sessions.entries()) {
       if (now - session.lastActivityAt > this.config.sessionIdleTimeoutMs) {
         this.sessions.delete(id);
-        void session.context.close().catch(() => undefined);
+        void this.disposeSession(session);
         removed += 1;
       }
     }
@@ -191,7 +205,21 @@ export class SessionStore {
   }
 
   private invalidateAll(): void {
+    for (const session of this.sessions.values()) {
+      this.disposeTabEvents(session);
+      void removeUploadDir(session.sessionId);
+    }
     this.sessions.clear();
+  }
+
+  private disposeTabEvents(session: InternalSession): void {
+    for (const tab of session.tabs.values()) tab.events.dispose();
+  }
+
+  private async disposeSession(session: InternalSession): Promise<void> {
+    this.disposeTabEvents(session);
+    await session.context.close().catch(() => undefined);
+    await removeUploadDir(session.sessionId);
   }
 
   /** Memory safeguard: refuse new sessions while Chromium is over budget; recycle it when idle. */
@@ -213,7 +241,7 @@ export class SessionStore {
   async shutdown(): Promise<void> {
     const sessions = Array.from(this.sessions.values());
     this.sessions.clear();
-    await Promise.all(sessions.map((s) => s.context.close().catch(() => undefined)));
+    await Promise.all(sessions.map((s) => this.disposeSession(s)));
     await this.chromium.close();
   }
 
