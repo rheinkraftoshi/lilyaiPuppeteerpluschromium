@@ -11,7 +11,9 @@ async function bootstrap(): Promise<void> {
   if (isProd) {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    // Express 5 (path-to-regexp 8) rejects a bare '*' route, so use a catch-all middleware for the SPA.
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return next();
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {
