@@ -57,6 +57,9 @@ export const toolInputSchemas: Record<McpToolName, z.ZodTypeAny> = {
   browser_screenshot: targeted.extend({
     fullPage: z.boolean().optional(),
     annotate: z.boolean().optional(),
+    format: z.enum(['png', 'jpeg', 'webp']).optional(),
+    quality: z.number().int().min(1).max(100).optional(),
+    maxWidth: z.number().int().min(200).max(3840).optional(),
   }),
   browser_new_tab: z.object({
     sessionId: z.string().min(1).max(100),
@@ -91,6 +94,13 @@ export const toolInputSchemas: Record<McpToolName, z.ZodTypeAny> = {
     maxLength: z.number().int().min(500).max(100000).optional(),
     includeLinks: z.boolean().optional(),
     mainContentOnly: z.boolean().optional(),
+  }),
+  browser_get_metadata: sessionRef,
+  browser_search: z.object({
+    query: z.string().min(1).max(300),
+    maxResults: z.number().int().min(1).max(20).optional(),
+    region: z.string().min(2).max(16).optional(),
+    safeSearch: z.enum(['off', 'moderate', 'strict']).optional(),
   }),
 
   // --- waiting ---
@@ -201,9 +211,16 @@ export const toolInputSchemas: Record<McpToolName, z.ZodTypeAny> = {
         .optional(),
       timezoneId: z.string().min(1).max(60).optional(),
       colorScheme: z.enum(['light', 'dark']).optional(),
+      locale: z
+        .string()
+        .min(2)
+        .max(32)
+        .regex(/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/, 'locale must be a BCP-47 tag such as en-US, ar-SA, or zh-CN.')
+        .optional(),
+      blockResources: z.array(z.enum(['image', 'media', 'font', 'stylesheet'])).max(4).optional(),
     })
-    .refine((o) => Boolean(o.device || o.userAgent || o.timezoneId || o.colorScheme), {
-      message: 'Provide at least one of device, userAgent, timezoneId or colorScheme.',
+    .refine((o) => Boolean(o.device || o.userAgent || o.timezoneId || o.colorScheme || o.locale || o.blockResources !== undefined), {
+      message: 'Provide at least one of device, userAgent, timezoneId, colorScheme, locale, or blockResources.',
     }),
 };
 

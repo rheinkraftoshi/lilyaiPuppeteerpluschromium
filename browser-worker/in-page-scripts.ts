@@ -23,6 +23,8 @@ export interface SnapshotElement {
   disabled?: boolean;
   href?: string;
   inViewport: boolean;
+  inShadow?: boolean;
+  frame?: string;
   rect: { x: number; y: number; w: number; h: number };
 }
 
@@ -32,10 +34,9 @@ export interface SnapshotResult {
   viewport: { width: number; height: number; scrollY: number; scrollHeight: number };
 }
 
-/** Labels visible interactive elements with data-lily-ref="eN" and describes them. */
-export const snapshotFn = compile<(args: { max: number }) => SnapshotResult>(`(args) => {
+/** Labels visible interactive elements (including open shadow roots) with data-lily-ref="eN" and describes them. */
+export const snapshotFn = compile<(args: { max: number; prefix?: string; startIndex?: number }) => SnapshotResult>(`(args) => {
   const ATTR = '${REF_ATTR}';
-  document.querySelectorAll('[' + ATTR + ']').forEach((el) => el.removeAttribute(ATTR));
   const selector = 'a[href], button, input:not([type="hidden"]), select, textarea, summary, ' +
     '[role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="tab"], [role="menuitem"], ' +
     '[role="option"], [role="switch"], [role="combobox"], [role="textbox"], [contenteditable=""], ' +
@@ -43,74 +44,98 @@ export const snapshotFn = compile<(args: { max: number }) => SnapshotResult>(`(a
   const clean = (s) => (s || '').replace(/\\s+/g, ' ').trim();
   const vw = window.innerWidth;
   const vh = window.innerHeight;
+  const prefix = args.prefix || 'e';
+  const startIndex = args.startIndex || 0;
   const elements = [];
+  const seen = new Set();
   let total = 0;
-  for (const el of Array.from(document.querySelectorAll(selector))) {
-    const rect = el.getBoundingClientRect();
-    const style = window.getComputedStyle(el);
-    if (rect.width <= 0 || rect.height <= 0 || style.visibility === 'hidden' || style.display === 'none') continue;
-    total += 1;
-    if (elements.length >= args.max) continue;
 
-    const tag = el.tagName.toLowerCase();
-    const type = (el.getAttribute('type') || '').toLowerCase();
-    let role = el.getAttribute('role');
-    if (!role) {
-      if (tag === 'a') role = 'link';
-      else if (tag === 'button' || tag === 'summary') role = 'button';
-      else if (tag === 'input' && ['button', 'submit', 'reset', 'image'].includes(type)) role = 'button';
-      else if (tag === 'input' && type === 'checkbox') role = 'checkbox';
-      else if (tag === 'input' && type === 'radio') role = 'radio';
-      else if (tag === 'input' && type === 'range') role = 'slider';
-      else if (tag === 'input' && type === 'file') role = 'file-input';
-      else if (tag === 'input' || tag === 'textarea') role = 'textbox';
-      else if (tag === 'select') role = 'combobox';
-      else role = 'generic';
+  function clearRefs(root) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll('[' + ATTR + ']').forEach((el) => el.removeAttribute(ATTR));
+    for (const el of Array.from(root.querySelectorAll('*'))) {
+      if (el.shadowRoot) clearRefs(el.shadowRoot);
     }
-
-    let name = clean(el.getAttribute('aria-label'));
-    if (!name && el.getAttribute('aria-labelledby')) {
-      name = clean(el.getAttribute('aria-labelledby').split(/\\s+/).map((id) => {
-        const n = document.getElementById(id);
-        return n ? n.textContent : '';
-      }).join(' '));
-    }
-    if (!name && el.labels && el.labels.length) {
-      name = clean(Array.from(el.labels).map((l) => l.textContent).join(' '));
-    }
-    if (!name && tag === 'input' && ['button', 'submit', 'reset'].includes(type)) name = clean(el.value);
-    if (!name) name = clean(el.innerText || el.textContent);
-    if (!name) {
-      const img = el.querySelector('img');
-      name = clean(el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') || (img && img.getAttribute('alt')));
-    }
-    if (!name && tag === 'input') name = clean(el.getAttribute('name'));
-
-    const ref = 'e' + (elements.length + 1);
-    el.setAttribute(ATTR, ref);
-
-    const item = {
-      ref,
-      role,
-      tag,
-      name: name.slice(0, 100),
-      inViewport: rect.bottom > 0 && rect.right > 0 && rect.top < vh && rect.left < vw,
-      rect: { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.width), h: Math.round(rect.height) },
-    };
-    if (type) item.type = type;
-    if (el.disabled) item.disabled = true;
-    if (tag === 'a' && /^https?:/i.test(el.href)) item.href = el.href.slice(0, 300);
-    if (tag === 'input' && (type === 'checkbox' || type === 'radio')) item.checked = Boolean(el.checked);
-    else if (tag === 'select') {
-      const opt = el.options[el.selectedIndex];
-      if (opt) item.value = clean(opt.textContent).slice(0, 100);
-    } else if ((tag === 'input' || tag === 'textarea') && type !== 'password' && type !== 'file') {
-      if (el.value) item.value = String(el.value).slice(0, 100);
-    } else if (type === 'password' && el.value) {
-      item.value = '[hidden]';
-    }
-    elements.push(item);
   }
+  clearRefs(document);
+
+  function collect(root, inShadow) {
+    if (!root || !root.querySelectorAll) return;
+    for (const el of Array.from(root.querySelectorAll(selector))) {
+      if (seen.has(el)) continue;
+      seen.add(el);
+      const rect = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      if (rect.width <= 0 || rect.height <= 0 || style.visibility === 'hidden' || style.display === 'none') continue;
+      total += 1;
+      if (elements.length >= args.max) continue;
+
+      const tag = el.tagName.toLowerCase();
+      const type = (el.getAttribute('type') || '').toLowerCase();
+      let role = el.getAttribute('role');
+      if (!role) {
+        if (tag === 'a') role = 'link';
+        else if (tag === 'button' || tag === 'summary') role = 'button';
+        else if (tag === 'input' && ['button', 'submit', 'reset', 'image'].includes(type)) role = 'button';
+        else if (tag === 'input' && type === 'checkbox') role = 'checkbox';
+        else if (tag === 'input' && type === 'radio') role = 'radio';
+        else if (tag === 'input' && type === 'range') role = 'slider';
+        else if (tag === 'input' && type === 'file') role = 'file-input';
+        else if (tag === 'input' || tag === 'textarea') role = 'textbox';
+        else if (tag === 'select') role = 'combobox';
+        else role = 'generic';
+      }
+
+      let name = clean(el.getAttribute('aria-label'));
+      if (!name && el.getAttribute('aria-labelledby')) {
+        name = clean(el.getAttribute('aria-labelledby').split(/\\s+/).map((id) => {
+          const n = root.getElementById ? root.getElementById(id) : document.getElementById(id);
+          return n ? n.textContent : '';
+        }).join(' '));
+      }
+      if (!name && el.labels && el.labels.length) {
+        name = clean(Array.from(el.labels).map((l) => l.textContent).join(' '));
+      }
+      if (!name && tag === 'input' && ['button', 'submit', 'reset'].includes(type)) name = clean(el.value);
+      if (!name) name = clean(el.innerText || el.textContent);
+      if (!name) {
+        const img = el.querySelector('img');
+        name = clean(el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') || (img && img.getAttribute('alt')));
+      }
+      if (!name && tag === 'input') name = clean(el.getAttribute('name'));
+
+      const ref = prefix + (startIndex + elements.length + 1);
+      el.setAttribute(ATTR, ref);
+
+      const item = {
+        ref,
+        role,
+        tag,
+        name: name.slice(0, 100),
+        inViewport: rect.bottom > 0 && rect.right > 0 && rect.top < vh && rect.left < vw,
+        rect: { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.width), h: Math.round(rect.height) },
+      };
+      if (inShadow) item.inShadow = true;
+      if (type) item.type = type;
+      if (el.disabled) item.disabled = true;
+      if (tag === 'a' && /^https?:/i.test(el.href)) item.href = el.href.slice(0, 300);
+      if (tag === 'input' && (type === 'checkbox' || type === 'radio')) item.checked = Boolean(el.checked);
+      else if (tag === 'select') {
+        const opt = el.options[el.selectedIndex];
+        if (opt) item.value = clean(opt.textContent).slice(0, 100);
+      } else if ((tag === 'input' || tag === 'textarea') && type !== 'password' && type !== 'file') {
+        if (el.value) item.value = String(el.value).slice(0, 100);
+      } else if (type === 'password' && el.value) {
+        item.value = '[hidden]';
+      }
+      elements.push(item);
+    }
+    for (const el of Array.from(root.querySelectorAll('*'))) {
+      if (el.shadowRoot) collect(el.shadowRoot, true);
+    }
+  }
+  collect(document, false);
+
   return {
     elements,
     total,
@@ -178,6 +203,20 @@ export const markdownFn = compile<(root: Element, args: { maxLength: number; inc
   let start = root;
   if (args.mainOnly && root === document.body) {
     start = document.querySelector('main, article, [role="main"]') || root;
+    if (start === root) {
+      let best = root;
+      let bestScore = 0;
+      for (const candidate of Array.from(document.querySelectorAll('section, div'))) {
+        if (NOISE.has(candidate.tagName.toUpperCase())) continue;
+        const pCount = candidate.querySelectorAll(':scope > p').length;
+        if (pCount === 0) continue;
+        const textLen = (candidate.innerText || '').trim().length;
+        const linkLen = Array.from(candidate.querySelectorAll('a')).reduce((sum, a) => sum + (a.innerText || '').length, 0);
+        const score = textLen - linkLen * 0.8 + pCount * 40;
+        if (score > bestScore) { bestScore = score; best = candidate; }
+      }
+      if (bestScore >= 180) start = best;
+    }
   }
   const collapse = (s) => s.replace(/\\s+/g, ' ');
 
@@ -186,6 +225,7 @@ export const markdownFn = compile<(root: Element, args: { maxLength: number; inc
     if (node.nodeType !== 1) return '';
     const tag = node.tagName.toUpperCase();
     if (SKIP.has(tag)) return '';
+    if (node.getAttribute('aria-hidden') === 'true') return '';
     if (args.mainOnly && NOISE.has(tag) && node !== start) return '';
     const style = window.getComputedStyle(node);
     if (style.display === 'none' || style.visibility === 'hidden') return '';

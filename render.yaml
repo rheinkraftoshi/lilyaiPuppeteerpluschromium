@@ -52,3 +52,14 @@ services:
       # Browser origins allowed to call /mcp. "*" is fine for token-authenticated MCP clients; restrict if a web app calls it.
       - key: ALLOWED_ORIGINS
         value: "*"
+      # Popup capture, egress hardening, and lightweight search settings (sized for 512 MB).
+      - key: ALLOW_POPUPS_AS_TABS
+        value: "true"
+      - key: BLOCK_WEBSOCKETS
+        value: "true"
+      - key: BLOCK_HEAVY_RESOURCES
+        value: "false"
+      - key: DEFAULT_LOCALE
+        value: ""
+      - key: SEARCH_ENDPOINT_URL
+        value: ""

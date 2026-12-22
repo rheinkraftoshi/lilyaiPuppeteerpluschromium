@@ -19,6 +19,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
     CHROMIUM_NO_SANDBOX=true \
     HOST=0.0.0.0

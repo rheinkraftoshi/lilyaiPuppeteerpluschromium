@@ -33,6 +33,16 @@ export interface RuntimeConfig {
   allowEvaluate: boolean;
   /** Enables cookie and web-storage tools (can expose credentials). Off by default. */
   allowCookieAccess: boolean;
+  /** Optional default BCP-47 locale passed to Chromium via --lang (e.g. "en-US", "ar", "zh-CN"). */
+  defaultLocale: string | null;
+  /** When true, aborts heavy media/image/tracker requests by default to save RAM on 512 MB hosts. */
+  blockHeavyResources: boolean;
+  /** When true, validated target="_blank"/popup links open inside a new guarded tab (within maxTabsPerSession). */
+  allowPopupsAsTabs: boolean;
+  /** When true, blocks in-page WebSocket creation to prevent unguarded egress. */
+  blockWebSockets: boolean;
+  /** Optional self-hosted SearXNG base URL for browser_search (defaults to DuckDuckGo HTML). */
+  searchEndpointUrl: string | null;
 }
 
 function readPositiveInt(name: string, fallback: number): number {
@@ -107,5 +117,10 @@ export function loadRuntimeConfig(): RuntimeConfig {
     maxUploadBytes: readPositiveInt('MAX_UPLOAD_BYTES', 5 * 1024 * 1024),
     allowEvaluate: readBool('ALLOW_EVALUATE', false),
     allowCookieAccess: readBool('ALLOW_COOKIE_ACCESS', false),
+    defaultLocale: process.env.DEFAULT_LOCALE?.trim() || null,
+    blockHeavyResources: readBool('BLOCK_HEAVY_RESOURCES', false),
+    allowPopupsAsTabs: process.env.ALLOW_POPUPS_AS_TABS !== 'false',
+    blockWebSockets: process.env.BLOCK_WEBSOCKETS !== 'false',
+    searchEndpointUrl: process.env.SEARCH_ENDPOINT_URL?.trim() || null,
   };
 }

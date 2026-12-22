@@ -19,6 +19,7 @@ export interface InternalTab {
   title: string;
   scrollY: number;
   lastInteraction: string | null;
+  lastOpenedTabId: string | null;
   updatedAt: number;
 }
 
@@ -112,7 +113,18 @@ export class SessionStore {
       page.setDefaultNavigationTimeout(this.config.navigationTimeoutMs);
       const guard = await installRequestGuard(page, {
         allowLocalSandbox: this.config.allowLocalSandbox,
+        blockHeavyResources: this.config.blockHeavyResources,
+        blockWebSockets: this.config.blockWebSockets,
+        allowPopupsAsTabs: this.config.allowPopupsAsTabs,
         onSubresourceBlocked: this.callbacks.onSubresourceBlocked,
+        onPopupUrl: (popupUrl) => {
+          if (!tab || session.tabs.size >= this.config.maxTabsPerSession) return;
+          void this.openTab(session, popupUrl)
+            .then((opened) => {
+              if (tab) tab.lastOpenedTabId = opened.tabId;
+            })
+            .catch(() => undefined);
+        },
       });
 
       const events = attachTabEvents(page, this.config.logBufferSize);
@@ -124,6 +136,7 @@ export class SessionStore {
         title: '',
         scrollY: 0,
         lastInteraction: null,
+        lastOpenedTabId: null,
         updatedAt: Date.now(),
       };
 

@@ -37,6 +37,11 @@ function buildLimitsSnapshot(config: RuntimeConfig): ServerLimitsSnapshot {
     allowCookieAccess: config.allowCookieAccess,
     chromiumMaxRssMb: config.chromiumMaxRssMb,
     allowedOrigins: config.allowedOrigins,
+    defaultLocale: config.defaultLocale,
+    blockHeavyResources: config.blockHeavyResources,
+    allowPopupsAsTabs: config.allowPopupsAsTabs,
+    blockWebSockets: config.blockWebSockets,
+    searchProvider: config.searchEndpointUrl ? 'searxng' : 'duckduckgo',
   };
 }
 

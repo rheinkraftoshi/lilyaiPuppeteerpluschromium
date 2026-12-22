@@ -2,6 +2,7 @@ import type { KeyInput } from 'puppeteer-core';
 import { RuntimeConfig } from '../shared/runtime-config.js';
 import { ElementTarget, describeTarget, requireElement, resolveSelector } from './element-targeting.js';
 import { annotateFn, removeAnnotationsFn, snapshotFn } from './in-page-scripts.js';
+import { resizeImageInPageFn } from './media-resize.js';
 import { runWithNavigationWait } from './page-navigation.js';
 import { SessionStore, currentTabUrl, refreshTab } from './session-store.js';
 
@@ -20,7 +21,9 @@ export async function handleClick(
     text: (el.textContent ?? '').trim().slice(0, 200),
   }));
 
+  const prevTabId = tab.lastOpenedTabId;
   const { navigated, dialogPending } = await runWithNavigationWait(tab, config, () => handle.click());
+  const openedTabId = tab.lastOpenedTabId !== prevTabId ? tab.lastOpenedTabId : null;
   await refreshTab(tab, `click:${describeTarget(args)}`);
 
   return {
@@ -31,6 +34,7 @@ export async function handleClick(
     text: info.text,
     navigated,
     ...(navigated ? { navigatedTo: currentTabUrl(tab) } : {}),
+    ...(openedTabId ? { openedTabId } : {}),
     ...(dialogPending ? { dialog: tab.events.pendingDialogInfo(), dialogNote: 'A JavaScript dialog is open. Call browser_handle_dialog.' } : {}),
     url: currentTabUrl(tab),
     title: tab.title,
@@ -182,21 +186,62 @@ export async function handleGetUrl(store: SessionStore, args: TabArgs): Promise<
 export async function handleScreenshot(
   store: SessionStore,
   config: RuntimeConfig,
-  args: TabArgs & { fullPage?: boolean; selector?: string; ref?: string; annotate?: boolean },
+  args: TabArgs & {
+    fullPage?: boolean;
+    selector?: string;
+    ref?: string;
+    annotate?: boolean;
+    format?: 'png' | 'jpeg' | 'webp';
+    quality?: number;
+    maxWidth?: number;
+  },
 ): Promise<{ data: Record<string, unknown>; screenshotDataUri: string }> {
   const { tab } = store.getTab(args.sessionId, args.tabId);
   const base = { sessionId: args.sessionId, tabId: tab.tabId };
+  const imgType: 'png' | 'jpeg' | 'webp' = args.format ?? 'png';
+  const mimeType = `image/${imgType}`;
+  const quality = imgType === 'png' ? undefined : Math.max(1, Math.min(100, args.quality ?? 80));
+  const captureOpts = { type: imgType, encoding: 'base64' as const, ...(quality !== undefined ? { quality } : {}) };
+
+  const finalize = async (rawBase64: string, extra: Record<string, unknown>) => {
+    let finalBase64 = rawBase64;
+    let width: number | undefined;
+    let height: number | undefined;
+    let resized = false;
+    if (args.maxWidth) {
+      const out = await tab.page
+        .evaluate(resizeImageInPageFn, { base64: rawBase64, mimeType, maxWidth: args.maxWidth, quality: quality ?? 80 })
+        .catch(() => null);
+      if (out) {
+        finalBase64 = out.base64;
+        width = out.width;
+        height = out.height;
+        resized = out.resized;
+      }
+    }
+    const sizeBytes = Buffer.byteLength(finalBase64, 'base64');
+    return {
+      data: {
+        ...base,
+        url: currentTabUrl(tab),
+        title: tab.title,
+        format: mimeType,
+        sizeBytes,
+        ...(quality !== undefined ? { quality } : {}),
+        ...(width !== undefined ? { width, height, resized } : {}),
+        ...extra,
+      },
+      screenshotDataUri: `data:${mimeType};base64,${finalBase64}`,
+    };
+  };
 
   if (args.selector || args.ref) {
     if (args.annotate) throw new Error('"annotate" cannot be combined with an element screenshot.');
     const { handle } = await requireElement(store, config, args, 'Element');
     await handle.scrollIntoView();
-    const base64 = await handle.screenshot({ type: 'png', encoding: 'base64' });
+    const base64 = await handle.screenshot(captureOpts);
     await refreshTab(tab);
-    return {
-      data: { ...base, url: currentTabUrl(tab), title: tab.title, format: 'image/png', element: describeTarget(args) },
-      screenshotDataUri: `data:image/png;base64,${base64}`,
-    };
+    return finalize(base64, { element: describeTarget(args) });
   }
 
   if (args.annotate) {
@@ -207,30 +252,20 @@ export async function handleScreenshot(
       items: visible.map((e) => ({ ref: e.ref, x: e.rect.x, y: e.rect.y, w: e.rect.w, h: e.rect.h })),
     });
     try {
-      const base64 = await tab.page.screenshot({ type: 'png', encoding: 'base64' });
+      const base64 = await tab.page.screenshot(captureOpts);
       await refreshTab(tab);
-      return {
-        data: {
-          ...base,
-          url: currentTabUrl(tab),
-          title: tab.title,
-          format: 'image/png',
-          fullPage: false,
-          annotated: true,
-          annotatedElements: visible.map((e) => ({ ref: e.ref, role: e.role, name: e.name })),
-          note: 'Refs are valid for browser_click, browser_type and the other ref-based tools until the next snapshot or navigation.',
-        },
-        screenshotDataUri: `data:image/png;base64,${base64}`,
-      };
+      return finalize(base64, {
+        fullPage: false,
+        annotated: true,
+        annotatedElements: visible.map((e) => ({ ref: e.ref, role: e.role, name: e.name })),
+        note: 'Refs are valid for browser_click, browser_type and the other ref-based tools until the next snapshot or navigation.',
+      });
     } finally {
       await tab.page.evaluate(removeAnnotationsFn).catch(() => undefined);
     }
   }
 
-  const base64 = await tab.page.screenshot({ type: 'png', fullPage: Boolean(args.fullPage), encoding: 'base64' });
+  const base64 = await tab.page.screenshot({ ...captureOpts, fullPage: Boolean(args.fullPage) });
   await refreshTab(tab);
-  return {
-    data: { ...base, url: currentTabUrl(tab), title: tab.title, format: 'image/png', fullPage: Boolean(args.fullPage) },
-    screenshotDataUri: `data:image/png;base64,${base64}`,
-  };
+  return finalize(base64, { fullPage: Boolean(args.fullPage) });
 }

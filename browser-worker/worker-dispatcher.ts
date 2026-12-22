@@ -45,8 +45,10 @@ import {
   handleNavigate,
   handleNewTab,
 } from './navigation-and-tabs.js';
+import { handleGetMetadata } from './page-metadata.js';
 import { SsrfBlockedError } from './request-guard.js';
 import { SessionStore } from './session-store.js';
+import { handleSearch } from './web-search.js';
 
 /** Tools whose output contains text written by the visited web page. */
 const UNTRUSTED_OUTPUT_TOOLS = new Set<McpToolName>([
@@ -55,6 +57,8 @@ const UNTRUSTED_OUTPUT_TOOLS = new Set<McpToolName>([
   'browser_snapshot',
   'browser_get_links',
   'browser_extract_markdown',
+  'browser_get_metadata',
+  'browser_search',
   'browser_get_console_logs',
   'browser_get_network_log',
   'browser_evaluate',
@@ -265,6 +269,10 @@ export class BrowserWorkerDispatcher {
         return { data: await handleSetViewport(this.store, args) };
       case 'browser_emulate':
         return { data: await handleEmulate(this.store, args) };
+      case 'browser_get_metadata':
+        return { data: await handleGetMetadata(this.store, args) };
+      case 'browser_search':
+        return { data: await handleSearch(this.config, args) };
     }
   }
 }

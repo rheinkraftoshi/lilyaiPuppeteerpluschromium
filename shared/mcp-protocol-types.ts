@@ -37,7 +37,9 @@ export type McpToolName =
   | 'browser_get_storage'
   | 'browser_set_storage'
   | 'browser_set_viewport'
-  | 'browser_emulate';
+  | 'browser_emulate'
+  | 'browser_get_metadata'
+  | 'browser_search';
 
 export interface McpToolDescriptor {
   name: McpToolName;
@@ -86,6 +88,11 @@ export interface ServerLimitsSnapshot {
   allowCookieAccess: boolean;
   chromiumMaxRssMb: number;
   allowedOrigins: string[];
+  defaultLocale: string | null;
+  blockHeavyResources: boolean;
+  allowPopupsAsTabs: boolean;
+  blockWebSockets: boolean;
+  searchProvider: 'searxng' | 'duckduckgo';
 }
 
 export interface JsonRpcRequest {

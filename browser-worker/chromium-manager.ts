@@ -83,10 +83,13 @@ export class ChromiumManager {
       '--mute-audio',
       '--no-first-run',
       '--no-default-browser-check',
-      // Pages must not open windows we cannot guard; window.open() is refused.
-      '--block-new-web-contents',
+      // Pages must not open unguarded windows; popups are either blocked or re-opened as guarded tabs.
+      ...(this.config.allowPopupsAsTabs ? [] : ['--block-new-web-contents']),
       '--js-flags=--max-old-space-size=256',
     ];
+    if (this.config.defaultLocale) {
+      args.push(`--lang=${this.config.defaultLocale}`);
+    }
     if (this.config.chromiumNoSandbox) {
       args.push('--no-sandbox', '--disable-setuid-sandbox');
     }

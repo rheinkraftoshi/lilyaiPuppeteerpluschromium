@@ -34,7 +34,21 @@ export async function requireTargetOnTab(
   label: string,
 ): Promise<ElementHandle<Element>> {
   const selector = resolveSelector(target, label);
-  const handle = await tab.page.waitForSelector(selector, { timeout: actionTimeout(config) }).catch(() => null);
+  const timeout = actionTimeout(config);
+  let handle = await tab.page.waitForSelector(selector, { timeout: target.ref ? Math.min(timeout, 2_000) : timeout }).catch(() => null);
+
+  if (!handle && target.ref) {
+    handle = await tab.page.$(`pierce/${selector}`).catch(() => null);
+    if (!handle) {
+      for (const frame of tab.page.frames()) {
+        if (frame === tab.page.mainFrame()) continue;
+        handle = await frame.$(selector).catch(() => null);
+        if (!handle) handle = await frame.$(`pierce/${selector}`).catch(() => null);
+        if (handle) break;
+      }
+    }
+  }
+
   if (!handle) {
     if (target.ref) {
       throw new Error(

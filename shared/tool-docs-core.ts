@@ -83,6 +83,7 @@ export const navigationAndInteractionDocs: ToolDocumentation[] = [
       { field: 'text', type: 'string', description: 'Trimmed text preview of the clicked element (up to 200 characters).' },
       { field: 'navigated', type: 'boolean', description: 'True if the click triggered a page navigation.' },
       { field: 'navigatedTo', type: 'string', description: 'New URL when navigated is true.' },
+      { field: 'openedTabId', type: 'string', description: 'Present when clicking a target="_blank" or popup link opened a validated guarded tab (within MAX_TABS_PER_SESSION).' },
       { field: 'dialog', type: 'object', description: 'Present when the click opened a JavaScript dialog; resolve it with browser_handle_dialog.' },
       { field: 'dialogNote', type: 'string', description: 'Reminder to call browser_handle_dialog when a dialog is open.' },
       { field: 'url', type: 'string', description: 'Current tab URL after the click.' },
@@ -90,6 +91,7 @@ export const navigationAndInteractionDocs: ToolDocumentation[] = [
     ],
     notes: [
       'Navigations triggered by a click undergo Chromium request interception and SSRF validation.',
+      'When ALLOW_POPUPS_AS_TABS=true (default), popup windows are closed immediately and re-opened as guarded tabs if their URL is valid and the tab limit permits.',
       'Prefer refs from browser_snapshot over hand-written selectors.',
     ],
   },

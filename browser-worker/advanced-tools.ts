@@ -5,6 +5,7 @@ import { ElementTarget, describeTarget, requireElement, requireTargetOnTab } fro
 import { linksFn, markdownFn, setValueFn, snapshotFn, storageGetFn, storageSetFn } from './in-page-scripts.js';
 import { runWithNavigationWait } from './page-navigation.js';
 import { SANDBOX_HOST, fromPublicSandboxUrl } from './sandbox-pages.js';
+import type { BlockableResourceType } from './request-guard.js';
 import { SessionStore, currentTabUrl, refreshTab } from './session-store.js';
 import { sanitizeFileName, stageUpload } from './upload-storage.js';
 
@@ -35,23 +36,54 @@ export async function handleSnapshot(
   args: TabArgs & { maxElements?: number },
 ): Promise<Record<string, unknown>> {
   const { tab } = store.getTab(args.sessionId, args.tabId);
-  const result = await tab.page.evaluate(snapshotFn, { max: args.maxElements ?? 150 });
-  await refreshTab(tab, 'snapshot');
-  const elements = result.elements.map(({ rect: _rect, href, ...rest }) => ({
+  const maxElements = args.maxElements ?? 150;
+  const result = await tab.page.evaluate(snapshotFn, { max: maxElements });
+  let totalInteractive = result.total;
+  const elements: Array<Record<string, unknown>> = result.elements.map(({ rect: _rect, href, ...rest }) => ({
     ...rest,
     ...(href ? { href: fromPublicSandboxUrl(href) } : {}),
   }));
+
+  const frames: Array<{ index: number; name: string; url: string; accessible: boolean; interactiveCount: number }> = [];
+  const mainFrame = tab.page.mainFrame();
+  for (const [index, frame] of tab.page.frames().entries()) {
+    if (frame === mainFrame) continue;
+    const rawUrl = frame.url();
+    if (!rawUrl || rawUrl === 'about:blank') continue;
+    const publicUrl = fromPublicSandboxUrl(rawUrl);
+    const remaining = Math.max(0, maxElements - elements.length);
+    if (remaining === 0) {
+      frames.push({ index, name: frame.name(), url: publicUrl, accessible: true, interactiveCount: 0 });
+      continue;
+    }
+    const frameResult = await frame.evaluate(snapshotFn, { max: remaining, startIndex: elements.length }).catch(() => null);
+    if (!frameResult) {
+      frames.push({ index, name: frame.name(), url: publicUrl, accessible: false, interactiveCount: 0 });
+      continue;
+    }
+    totalInteractive += frameResult.total;
+    const frameElements = frameResult.elements.map(({ rect: _rect, href, ...rest }) => ({
+      ...rest,
+      frame: publicUrl,
+      ...(href ? { href: fromPublicSandboxUrl(href) } : {}),
+    }));
+    elements.push(...frameElements);
+    frames.push({ index, name: frame.name(), url: publicUrl, accessible: true, interactiveCount: frameResult.total });
+  }
+
+  await refreshTab(tab, 'snapshot');
   return {
     sessionId: args.sessionId,
     tabId: tab.tabId,
     url: currentTabUrl(tab),
     title: tab.title,
     viewport: result.viewport,
-    totalInteractive: result.total,
-    truncated: result.total > elements.length,
+    totalInteractive,
+    truncated: totalInteractive > elements.length,
     elements,
+    ...(frames.length > 0 ? { frames } : {}),
     usage:
-      'Pass "ref" (for example "e3") instead of "selector" to browser_click, browser_type, browser_select, browser_fill_form, browser_hover, browser_drag, browser_upload_file, browser_wait_for and browser_screenshot. Refs are valid until the next snapshot or navigation. Elements inside iframes and shadow roots are not listed.',
+      'Pass "ref" (for example "e3") instead of "selector" to browser_click, browser_type, browser_select, browser_fill_form, browser_hover, browser_drag, browser_upload_file, browser_wait_for and browser_screenshot. Refs are valid until the next snapshot or navigation. Open shadow roots and accessible child iframes are included; cross-origin sandboxed iframes may be inaccessible.',
   };
 }
 
@@ -614,7 +646,14 @@ export async function handleSetViewport(
 
 export async function handleEmulate(
   store: SessionStore,
-  args: TabArgs & { device?: string; userAgent?: string; timezoneId?: string; colorScheme?: 'light' | 'dark' },
+  args: TabArgs & {
+    device?: string;
+    userAgent?: string;
+    timezoneId?: string;
+    colorScheme?: 'light' | 'dark';
+    locale?: string;
+    blockResources?: BlockableResourceType[];
+  },
 ): Promise<Record<string, unknown>> {
   const { tab } = store.getTab(args.sessionId, args.tabId);
   const applied: string[] = [];
@@ -644,6 +683,35 @@ export async function handleEmulate(
     await tab.page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: args.colorScheme }]);
     applied.push(`colorScheme=${args.colorScheme}`);
   }
+  if (args.locale) {
+    const primary = args.locale;
+    const base = primary.includes('-') ? primary.split('-')[0] : null;
+    const langs = base ? [primary, base] : [primary];
+    const acceptLang = base ? `${primary},${base};q=0.9` : primary;
+    await tab.page.setExtraHTTPHeaders({ 'Accept-Language': acceptLang });
+    await tab.page.evaluateOnNewDocument(
+      (loc: string, list: string[]) => {
+        try {
+          Object.defineProperty(navigator, 'language', { get: () => loc, configurable: true });
+          Object.defineProperty(navigator, 'languages', { get: () => list, configurable: true });
+        } catch {
+          // Ignore if non-configurable in the page context.
+        }
+      },
+      primary,
+      langs,
+    );
+    applied.push(`locale=${primary}`);
+  }
+  if (args.blockResources) {
+    tab.guard.setBlockedResources(args.blockResources);
+    applied.push(`blockResources=${args.blockResources.length > 0 ? args.blockResources.join(',') : 'none'}`);
+  }
   await refreshTab(tab, 'emulate');
-  return { sessionId: args.sessionId, tabId: tab.tabId, applied };
+  return {
+    sessionId: args.sessionId,
+    tabId: tab.tabId,
+    applied,
+    ...(args.locale ? { note: 'navigator.language and navigator.languages take effect on the next navigation or reload; Accept-Language applies immediately.' } : {}),
+  };
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
+import { parseDuckDuckGoHtml } from '../browser-worker/web-search.js';
 import { createGatewayApp } from '../gateway/gateway-app.js';
 import { RuntimeConfig } from '../shared/runtime-config.js';
 
@@ -26,6 +27,11 @@ function createTestConfig(overrides: Partial<RuntimeConfig> = {}): RuntimeConfig
     maxUploadBytes: 5 * 1024 * 1024,
     allowEvaluate: false,
     allowCookieAccess: false,
+    defaultLocale: null,
+    blockHeavyResources: false,
+    allowPopupsAsTabs: true,
+    blockWebSockets: true,
+    searchEndpointUrl: null,
     ...overrides,
   };
 }
@@ -74,9 +80,9 @@ test('MCP Streamable HTTP protocol, auth, resources, concurrency queue, and brow
     const batchBody = (await batchRes.json()) as Array<{ result: Record<string, unknown> }>;
     assert.equal(batchBody.length, 3);
     const toolNames = (batchBody[0].result.tools as Array<{ name: string }>).map((t) => t.name);
-    // 19 original tools + 20 new ones, minus the 6 that are off by default (evaluate, cookies, storage).
-    assert.equal(toolNames.length, 33);
-    for (const name of ['browser_snapshot', 'browser_wait_for', 'browser_fill_form', 'browser_upload_file', 'browser_pdf']) {
+    // 19 original tools + 22 new ones, minus the 6 that are off by default (evaluate, cookies, storage).
+    assert.equal(toolNames.length, 35);
+    for (const name of ['browser_snapshot', 'browser_wait_for', 'browser_fill_form', 'browser_upload_file', 'browser_pdf', 'browser_get_metadata', 'browser_search']) {
       assert.ok(toolNames.includes(name), `${name} should be listed`);
     }
     for (const name of ['browser_evaluate', 'browser_get_cookies', 'browser_set_cookies', 'browser_clear_cookies', 'browser_get_storage', 'browser_set_storage']) {
@@ -475,18 +481,24 @@ test('metadata parity: Zod-generated inputSchemas, version/count sync, gate flag
     const health = (await (await fetch(`${baseUrl}/health`)).json()) as Record<string, any>;
     assert.equal(health.version, '1.2.0');
     assert.equal(health.corsMode, 'restricted');
-    assert.equal(health.enabledToolsCount, 33);
-    assert.equal(health.totalToolsCount, 39);
+    assert.equal(health.enabledToolsCount, 35);
+    assert.equal(health.totalToolsCount, 41);
     assert.equal(health.limits.allowEvaluate, false);
     assert.equal(health.limits.allowCookieAccess, false);
     assert.equal(health.limits.allowUploads, true);
     assert.equal(health.limits.maxUploadBytes, 5 * 1024 * 1024);
+    assert.equal(health.limits.defaultLocale, null);
+    assert.equal(health.limits.blockHeavyResources, false);
+    assert.equal(health.limits.allowPopupsAsTabs, true);
+    assert.equal(health.limits.blockWebSockets, true);
+    assert.equal(health.limits.searchProvider, 'duckduckgo');
 
     const overview = (await (await fetch(`${baseUrl}/api/overview`)).json()) as Record<string, any>;
     assert.equal(overview.server.version, '1.2.0');
-    assert.equal(overview.enabledToolsCount, 33);
-    assert.equal(overview.totalToolsCount, 39);
+    assert.equal(overview.enabledToolsCount, 35);
+    assert.equal(overview.totalToolsCount, 41);
     assert.equal(overview.corsMode, 'restricted');
+    assert.equal(overview.limits.searchProvider, 'duckduckgo');
     assert.ok(overview.chromium && typeof overview.chromium.state === 'string');
     const evalMeta = (overview.tools as Array<Record<string, any>>).find((t) => t.name === 'browser_evaluate');
     assert.equal(evalMeta?.enabled, false);
@@ -497,8 +509,8 @@ test('metadata parity: Zod-generated inputSchemas, version/count sync, gate flag
 
     const mcpMeta = (await (await fetch(`${baseUrl}/mcp`, { headers: { authorization: 'Bearer secret-test-key' } })).json()) as Record<string, any>;
     assert.equal(mcpMeta.version, '1.2.0');
-    assert.equal(mcpMeta.toolsCount, 33);
-    assert.equal(mcpMeta.totalToolsCount, 39);
+    assert.equal(mcpMeta.toolsCount, 35);
+    assert.equal(mcpMeta.totalToolsCount, 41);
 
     const init = (await (
       await fetch(`${baseUrl}/mcp`, {
@@ -536,10 +548,43 @@ test('metadata parity: Zod-generated inputSchemas, version/count sync, gate flag
     assert.equal(fillSchema.properties.fields.minItems, 1);
     assert.equal(fillSchema.properties.fields.maxItems, 25);
     assert.ok(Array.isArray(fillSchema.properties.fields.items.properties.value.anyOf));
+
+    const shotSchema = tools.find((t) => t.name === 'browser_screenshot')!.inputSchema;
+    assert.deepEqual(shotSchema.properties.format.enum, ['png', 'jpeg', 'webp']);
+    assert.equal(shotSchema.properties.quality.minimum, 1);
+    assert.equal(shotSchema.properties.quality.maximum, 100);
+    assert.equal(shotSchema.properties.maxWidth.minimum, 200);
+    assert.equal(shotSchema.properties.maxWidth.maximum, 3840);
+
+    const emulateSchema = tools.find((t) => t.name === 'browser_emulate')!.inputSchema;
+    assert.ok(emulateSchema.properties.locale.pattern);
+    assert.deepEqual(emulateSchema.properties.blockResources.items.enum, ['image', 'media', 'font', 'stylesheet']);
+
+    assert.ok(tools.find((t) => t.name === 'browser_get_metadata'));
+    const searchSchema = tools.find((t) => t.name === 'browser_search')!.inputSchema;
+    assert.ok(searchSchema.required.includes('query'));
+    assert.deepEqual(searchSchema.properties.safeSearch.enum, ['off', 'moderate', 'strict']);
   } finally {
     dispose();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await store.shutdown();
   }
+});
+
+test('web-search: parseDuckDuckGoHtml unwraps uddg redirects, decodes entities, filters SSRF targets, and caps results', () => {
+  const sampleHtml = [
+    '<div class="result__body"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fdocs%3Fa%3D1%26b%3D2">Example &amp; Docs</a><a class="result__snippet">Read &quot;great&quot; guides &#x27;here&#x27; &#99999999;</a></div></div>',
+    '<div class="result__body"><a class="result__a" href="//duckduckgo.com/l/?uddg=http%3A%2F%2F169.254.169.254%2Flatest%2Fmeta-data%2F">Metadata</a><a class="result__snippet">Should be blocked</a></div></div>',
+    '<div class="result__body"><a class="result__a" href="https://nodejs.org/en/docs">Node.js Docs</a><div class="result__snippet">Official Node.js reference</div></div></div>',
+    '<div class="result__body"><a class="result__a" href="https://example.org/third">Third Result</a><div class="result__snippet">Trimmed by maxResults</div></div></div>',
+  ].join('\n');
+
+  const parsed = parseDuckDuckGoHtml(sampleHtml, 2);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].url, 'https://example.com/docs?a=1&b=2');
+  assert.equal(parsed[0].title, 'Example & Docs');
+  assert.match(parsed[0].snippet, /Read "great" guides 'here'/);
+  assert.equal(parsed[0].displayUrl, 'example.com/docs');
+  assert.equal(parsed[1].url, 'https://nodejs.org/en/docs');
 });
