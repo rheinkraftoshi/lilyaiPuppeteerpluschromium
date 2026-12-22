@@ -13,17 +13,14 @@ export function App() {
   const [selectedTool, setSelectedTool] = useState<McpToolName>('browser_navigate');
   const [selectedSessionId, setSelectedSessionId] = useState('');
   const [selectedTabId, setSelectedTabId] = useState('');
-  const [apiKey, setApiKey] = useState(() => {
-    try {
-      return typeof window !== 'undefined' ? window.sessionStorage.getItem('lily_mcp_api_key') ?? '' : '';
-    } catch {
-      return '';
-    }
-  });
+  // Keep API key in memory only so it is never persisted in browser storage.
+  const [apiKey, setApiKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [lastError, setLastError] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<unknown>(null);
   const [screenshotDataUri, setScreenshotDataUri] = useState<string | null>(null);
+  const [attachmentDataUri, setAttachmentDataUri] = useState<string | null>(null);
+  const [attachmentName, setAttachmentName] = useState<string | null>(null);
 
   const syncOverview = useCallback(async (preferredSessionId?: string, preferredTabId?: string): Promise<void> => {
     const data = await fetchOverview();
@@ -54,8 +51,19 @@ export function App() {
       setLastResult(res);
       if (!res.ok) setLastError(res.error ?? 'Tool execution failed');
       if (res.screenshotDataUri) setScreenshotDataUri(res.screenshotDataUri);
+      if (res.attachmentDataUri) {
+        setAttachmentDataUri(res.attachmentDataUri);
+        setAttachmentName(res.attachmentName ?? null);
+      }
       await syncOverview(res.sessionId, res.tabId);
-      if (res.ok && tool !== 'browser_close_session' && tool !== 'browser_screenshot' && (res.sessionId || selectedSessionId)) {
+      const skipAutoShot =
+        !res.ok ||
+        overview?.chromium.state === 'failed' ||
+        tool === 'browser_close_session' ||
+        tool === 'browser_screenshot' ||
+        tool === 'browser_pdf' ||
+        Boolean(res.attachmentDataUri);
+      if (!skipAutoShot && (res.sessionId || selectedSessionId)) {
         const snap = await executeWorkerTool(
           'browser_screenshot',
           { sessionId: res.sessionId ?? selectedSessionId, tabId: res.tabId ?? selectedTabId },
@@ -68,16 +76,19 @@ export function App() {
     } finally {
       setBusy(false);
     }
-  }, [apiKey, selectedSessionId, selectedTabId, syncOverview]);
+  }, [apiKey, overview?.chromium.state, selectedSessionId, selectedTabId, syncOverview]);
 
   const activeSession = overview?.sessions.find((s) => s.sessionId === selectedSessionId);
   const activeTab = activeSession?.tabs.find((t) => t.tabId === selectedTabId);
+  const selectedToolMeta = overview?.tools.find((t) => t.name === selectedTool);
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-950 text-slate-100">
       <TopHeader
         menuOpen={menuOpen}
         metrics={overview?.metrics ?? null}
+        chromium={overview?.chromium ?? null}
+        chromiumRssMb={overview?.chromiumRssMb ?? null}
         onToggleMenu={() => setMenuOpen((prev) => !prev)}
       />
 
@@ -96,9 +107,10 @@ export function App() {
 
       <main className="flex-1 p-4 sm:p-6">
         {activeView === 'tool-doc' ? (
-          <ToolDescriptionPage toolName={selectedTool} />
+          <ToolDescriptionPage toolName={selectedTool} toolMeta={selectedToolMeta} />
         ) : (
           <UnifiedTestPanel
+            overview={overview}
             tools={overview?.tools ?? []}
             sessions={overview?.sessions ?? []}
             selectedSessionId={selectedSessionId}
@@ -111,16 +123,11 @@ export function App() {
             currentUrl={activeTab?.url ?? ''}
             currentTitle={activeTab?.title ?? ''}
             screenshotDataUri={screenshotDataUri}
+            attachmentDataUri={attachmentDataUri}
+            attachmentName={attachmentName}
             lastResult={lastResult}
             lastError={lastError}
-            onChangeApiKey={(val) => {
-              setApiKey(val);
-              try {
-                window.sessionStorage.setItem('lily_mcp_api_key', val);
-              } catch {
-                // Ignore storage errors
-              }
-            }}
+            onChangeApiKey={setApiKey}
             onSelectSession={(sid, tid) => {
               setSelectedSessionId(sid);
               setSelectedTabId(tid);

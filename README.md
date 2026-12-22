@@ -8,9 +8,9 @@ Node.js 22 + TypeScript, one process, one real Chromium driven by Puppeteer (`pu
 
 - `gateway/` — Express HTTP server, API key authentication (`LILY_API_KEY`), Streamable HTTP JSON-RPC 2.0 `/mcp` router, `/health`, and `/metrics`.
 - `browser-worker/` — `chromium-manager.ts` launches and supervises Chromium (CDP over a pipe, so no debugging port is ever opened; relaunched on demand after a crash). `session-store.ts` gives every session its own incognito browser context (max 3 tabs, idle cleanup). `request-guard.ts` intercepts every request, including redirects and sub-resources, and enforces the SSRF policy. `advanced-tools.ts`, `interaction-and-info.ts` and `navigation-and-tabs.ts` implement the 39 tools on top of Puppeteer pages; `page-events.ts` records console, network and dialog activity per tab; `element-targeting.ts` resolves selectors and snapshot refs.
-- `shared/` — Zod input schemas, protocol types, runtime env configuration, and the private IP / metadata SSRF guard.
-- `web/` — React + Tailwind workbench for managing sessions and running the tools.
-- `tests/` — Integration tests for auth, SSRF blocking, tab limits, MCP RPC, and real-browser tool execution.
+- `shared/` — Shared server/protocol constants and feature-gate definitions (`server-metadata.ts`), Zod v4 input schemas (`z.toJSONSchema()` directly generates MCP `inputSchema` definitions), protocol types, runtime env configuration, and the private IP / metadata SSRF guard.
+- `web/` — React + Tailwind workbench showing live Chromium status, per-tool enabled/disabled gates, Zod-derived parameter constraints, PDF attachment downloads, and a dynamic Unified Test suite.
+- `tests/` — Integration tests for auth, SSRF blocking, tab limits, MCP RPC, Zod schema/metadata parity, idle MCP session pruning, and real-browser tool execution.
 
 Screenshots are real PNGs from Chromium. Selectors are CSS and also accept Puppeteer prefixes such as `text/Sign in` or `xpath//button`. The built-in `sandbox://` test pages are served from memory under a reserved host and reported back as `sandbox://` URLs.
 

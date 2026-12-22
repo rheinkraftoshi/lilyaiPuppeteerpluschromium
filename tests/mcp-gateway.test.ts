@@ -31,7 +31,7 @@ function createTestConfig(overrides: Partial<RuntimeConfig> = {}): RuntimeConfig
 }
 
 test('MCP Streamable HTTP protocol, auth, resources, concurrency queue, and browser tools', async () => {
-  const { app, store } = createGatewayApp(createTestConfig());
+  const { app, store, dispose } = createGatewayApp(createTestConfig());
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', () => resolve()));
   const address = server.address();
@@ -130,6 +130,7 @@ test('MCP Streamable HTTP protocol, auth, resources, concurrency queue, and brow
     });
     assert.equal(delRes.status, 200);
   } finally {
+    dispose();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await store.shutdown();
@@ -137,7 +138,7 @@ test('MCP Streamable HTTP protocol, auth, resources, concurrency queue, and brow
 });
 
 test('real Chromium: navigate, type, select, submit, extract, screenshot, SSRF and isolation', async () => {
-  const { app, store } = createGatewayApp(createTestConfig());
+  const { app, store, dispose } = createGatewayApp(createTestConfig());
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', () => resolve()));
   const address = server.address();
@@ -206,6 +207,7 @@ test('real Chromium: navigate, type, select, submit, extract, screenshot, SSRF a
     assert.equal((await run('browser_close_session', { sessionId: sessionA })).status, 200);
     assert.equal((await run('browser_get_url', { sessionId: sessionA })).status, 400);
   } finally {
+    dispose();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await store.shutdown();
@@ -244,6 +246,7 @@ test('CORS: restricted origins are refused, allowed and wildcard origins work', 
     const same = await requestWithOrigin(port, 'OPTIONS', `http://127.0.0.1:${port}`, { host: `127.0.0.1:${port}` });
     assert.equal(same.status, 204);
   } finally {
+    restricted.dispose();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await restricted.store.shutdown();
@@ -257,6 +260,7 @@ test('CORS: restricted origins are refused, allowed and wildcard origins work', 
     assert.equal(res.status, 204);
     assert.equal(res.allowOrigin, '*');
   } finally {
+    open.dispose();
     openServer.closeAllConnections();
     await new Promise<void>((resolve) => openServer.close(() => resolve()));
     await open.store.shutdown();
@@ -264,7 +268,7 @@ test('CORS: restricted origins are refused, allowed and wildcard origins work', 
 });
 
 test('real Chromium: refs, waiting, forms, pointer, dialogs, uploads, content, diagnostics and advanced tools', async () => {
-  const { app, store } = createGatewayApp(createTestConfig({ allowEvaluate: true, allowCookieAccess: true }));
+  const { app, store, dispose } = createGatewayApp(createTestConfig({ allowEvaluate: true, allowCookieAccess: true }));
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', () => resolve()));
   const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -451,6 +455,89 @@ test('real Chromium: refs, waiting, forms, pointer, dialogs, uploads, content, d
     assert.equal(submitted.body.data.navigated, true);
     assert.match(submitted.body.data.url as string, /^sandbox:\/\/dashboard\?.*query=hi/);
   } finally {
+    dispose();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await store.shutdown();
+  }
+});
+
+test('metadata parity: Zod-generated inputSchemas, version/count sync, gate flags, and MCP session TTL pruning', async () => {
+  const { app, store, dispose, pruneIdleMcpSessions, getActiveMcpSessionCount } = createGatewayApp(
+    createTestConfig({ sessionIdleTimeoutMs: 1_000, allowedOrigins: ['https://allowed.example'] }),
+  );
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise<void>((resolve) => server.once('listening', () => resolve()));
+  const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const authHeaders = { 'content-type': 'application/json', authorization: 'Bearer secret-test-key' };
+
+  try {
+    const health = (await (await fetch(`${baseUrl}/health`)).json()) as Record<string, any>;
+    assert.equal(health.version, '1.2.0');
+    assert.equal(health.corsMode, 'restricted');
+    assert.equal(health.enabledToolsCount, 33);
+    assert.equal(health.totalToolsCount, 39);
+    assert.equal(health.limits.allowEvaluate, false);
+    assert.equal(health.limits.allowCookieAccess, false);
+    assert.equal(health.limits.allowUploads, true);
+    assert.equal(health.limits.maxUploadBytes, 5 * 1024 * 1024);
+
+    const overview = (await (await fetch(`${baseUrl}/api/overview`)).json()) as Record<string, any>;
+    assert.equal(overview.server.version, '1.2.0');
+    assert.equal(overview.enabledToolsCount, 33);
+    assert.equal(overview.totalToolsCount, 39);
+    assert.equal(overview.corsMode, 'restricted');
+    assert.ok(overview.chromium && typeof overview.chromium.state === 'string');
+    const evalMeta = (overview.tools as Array<Record<string, any>>).find((t) => t.name === 'browser_evaluate');
+    assert.equal(evalMeta?.enabled, false);
+    assert.equal(evalMeta?.gateEnv, 'ALLOW_EVALUATE');
+    const uploadMeta = (overview.tools as Array<Record<string, any>>).find((t) => t.name === 'browser_upload_file');
+    assert.equal(uploadMeta?.enabled, true);
+    assert.equal(uploadMeta?.gateEnv, 'ALLOW_UPLOADS');
+
+    const mcpMeta = (await (await fetch(`${baseUrl}/mcp`, { headers: { authorization: 'Bearer secret-test-key' } })).json()) as Record<string, any>;
+    assert.equal(mcpMeta.version, '1.2.0');
+    assert.equal(mcpMeta.toolsCount, 33);
+    assert.equal(mcpMeta.totalToolsCount, 39);
+
+    const init = (await (
+      await fetch(`${baseUrl}/mcp`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }),
+      })
+    ).json()) as { result: { serverInfo: { version: string }; protocolVersion: string } };
+    assert.equal(init.result.serverInfo.version, mcpMeta.version);
+    assert.equal(init.result.protocolVersion, mcpMeta.protocolVersion);
+    assert.equal(getActiveMcpSessionCount(), 1);
+    assert.equal(pruneIdleMcpSessions(Date.now() + 5_000), 1);
+    assert.equal(getActiveMcpSessionCount(), 0);
+
+    const listBody = (await (
+      await fetch(`${baseUrl}/mcp`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+      })
+    ).json()) as { result: { tools: Array<{ name: string; inputSchema: Record<string, any> }> } };
+    const tools = listBody.result.tools;
+    assert.equal(tools.length, mcpMeta.toolsCount);
+
+    const clickSchema = tools.find((t) => t.name === 'browser_click')!.inputSchema;
+    assert.equal(clickSchema.properties.ref.pattern, '^e\\d{1,5}$');
+    assert.equal(clickSchema.properties.selector.maxLength, 300);
+
+    const scrollSchema = tools.find((t) => t.name === 'browser_scroll')!.inputSchema;
+    assert.deepEqual(scrollSchema.properties.direction.enum, ['up', 'down', 'top', 'bottom']);
+    assert.equal(scrollSchema.properties.direction.default, 'down');
+    assert.ok(!scrollSchema.required.includes('direction'), 'io:input keeps defaulted direction optional');
+
+    const fillSchema = tools.find((t) => t.name === 'browser_fill_form')!.inputSchema;
+    assert.equal(fillSchema.properties.fields.minItems, 1);
+    assert.equal(fillSchema.properties.fields.maxItems, 25);
+    assert.ok(Array.isArray(fillSchema.properties.fields.items.properties.value.anyOf));
+  } finally {
+    dispose();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await store.shutdown();

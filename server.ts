@@ -5,7 +5,7 @@ import { loadRuntimeConfig } from './shared/runtime-config.js';
 
 async function bootstrap(): Promise<void> {
   const config = loadRuntimeConfig();
-  const { app, store } = createGatewayApp(config);
+  const { app, store, dispose } = createGatewayApp(config);
 
   const isProd = process.env.NODE_ENV === 'production';
   if (isProd) {
@@ -37,6 +37,7 @@ async function bootstrap(): Promise<void> {
   const shutdown = (signal: string) => {
     console.log(`[LilyAi Browser MCP] Received ${signal}, shutting down gracefully...`);
     clearInterval(cleanupTimer);
+    dispose();
     const forceExit = setTimeout(() => process.exit(1), 10_000);
     forceExit.unref();
     server.close();

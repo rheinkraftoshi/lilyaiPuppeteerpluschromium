@@ -2,21 +2,51 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { BrowserWorkerDispatcher } from '../browser-worker/worker-dispatcher.js';
 import { JsonRpcRequest, JsonRpcResponse } from '../shared/mcp-protocol-types.js';
+import { MCP_PROTOCOL_VERSION, SERVER_NAME, SERVER_VERSION } from '../shared/server-metadata.js';
 import { mcpToolCatalog } from '../shared/tool-input-schemas.js';
 import { dispatchJsonRpcMessage } from './mcp-rpc-handler.js';
 import { MetricsRegistry } from './metrics-registry.js';
 
-export function createMcpHttpRouter(dispatcher: BrowserWorkerDispatcher, metrics: MetricsRegistry): Router {
+export interface McpHttpRouterHandle {
+  router: Router;
+  dispose: () => void;
+  pruneIdleSessions: (now?: number) => number;
+  getActiveSessionCount: () => number;
+}
+
+export function createMcpHttpRouter(
+  dispatcher: BrowserWorkerDispatcher,
+  metrics: MetricsRegistry,
+  sessionIdleTimeoutMs = 300_000,
+): McpHttpRouterHandle {
   const router = Router();
   const mcpSessions = new Map<string, number>();
 
+  const pruneIdleSessions = (now = Date.now()): number => {
+    let removed = 0;
+    for (const [id, lastSeen] of mcpSessions.entries()) {
+      if (now - lastSeen > sessionIdleTimeoutMs) {
+        mcpSessions.delete(id);
+        removed += 1;
+      }
+    }
+    return removed;
+  };
+
+  const sweepIntervalMs = Math.max(10_000, Math.min(60_000, Math.floor(sessionIdleTimeoutMs / 2)));
+  const sweepTimer = setInterval(() => pruneIdleSessions(), sweepIntervalMs);
+  sweepTimer.unref();
+
   router.get('/', (req, res) => {
+    pruneIdleSessions();
     const accept = req.header('accept') || '';
     if (accept.includes('text/event-stream') && !accept.includes('application/json')) {
       res.setHeader('content-type', 'text/event-stream');
       res.setHeader('cache-control', 'no-cache');
       res.setHeader('connection', 'keep-alive');
-      res.write(`event: ready\ndata: ${JSON.stringify({ server: 'lilyai-puppeteer-chromium-mcp', protocolVersion: '2025-03-26' })}\n\n`);
+      res.write(
+        `event: ready\ndata: ${JSON.stringify({ server: SERVER_NAME, version: SERVER_VERSION, protocolVersion: MCP_PROTOCOL_VERSION })}\n\n`,
+      );
       const keepalive = setInterval(() => {
         res.write(': keepalive\n\n');
       }, 20_000);
@@ -24,12 +54,14 @@ export function createMcpHttpRouter(dispatcher: BrowserWorkerDispatcher, metrics
       return;
     }
 
+    const enabledToolsCount = mcpToolCatalog.filter((tool) => dispatcher.isToolEnabled(tool.name)).length;
     res.json({
-      name: 'lilyai-puppeteer-chromium-mcp',
-      version: '1.1.0',
-      protocolVersion: '2025-03-26',
+      name: SERVER_NAME,
+      version: SERVER_VERSION,
+      protocolVersion: MCP_PROTOCOL_VERSION,
       transport: 'streamable-http',
-      toolsCount: mcpToolCatalog.length,
+      toolsCount: enabledToolsCount,
+      totalToolsCount: mcpToolCatalog.length,
       activeMcpSessions: mcpSessions.size,
     });
   });
@@ -43,6 +75,7 @@ export function createMcpHttpRouter(dispatcher: BrowserWorkerDispatcher, metrics
   });
 
   router.post('/', async (req, res) => {
+    pruneIdleSessions();
     const incomingSessionId = req.header('mcp-session-id');
     if (incomingSessionId && mcpSessions.has(incomingSessionId)) {
       mcpSessions.set(incomingSessionId, Date.now());
@@ -103,5 +136,13 @@ export function createMcpHttpRouter(dispatcher: BrowserWorkerDispatcher, metrics
     res.status(status).json(response);
   });
 
-  return router;
+  return {
+    router,
+    dispose: () => {
+      clearInterval(sweepTimer);
+      mcpSessions.clear();
+    },
+    pruneIdleSessions,
+    getActiveSessionCount: () => mcpSessions.size,
+  };
 }

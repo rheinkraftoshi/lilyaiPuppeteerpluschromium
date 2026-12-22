@@ -3,8 +3,9 @@ import { listSandboxUrls } from '../browser-worker/sandbox-pages.js';
 import { ChromiumManager } from '../browser-worker/chromium-manager.js';
 import { SessionStore } from '../browser-worker/session-store.js';
 import { BrowserWorkerDispatcher } from '../browser-worker/worker-dispatcher.js';
-import { McpToolName } from '../shared/mcp-protocol-types.js';
+import { McpToolName, ServerLimitsSnapshot } from '../shared/mcp-protocol-types.js';
 import { RuntimeConfig } from '../shared/runtime-config.js';
+import { MCP_PROTOCOL_VERSION, SERVER_NAME, SERVER_VERSION } from '../shared/server-metadata.js';
 import { mcpToolCatalog } from '../shared/tool-input-schemas.js';
 import { createApiKeyAuthMiddleware } from './api-key-auth.js';
 import { createMcpHttpRouter } from './mcp-http-router.js';
@@ -15,6 +16,28 @@ export interface GatewayContext {
   dispatcher: BrowserWorkerDispatcher;
   metrics: MetricsRegistry;
   store: SessionStore;
+  dispose: () => void;
+  pruneIdleMcpSessions: (now?: number) => number;
+  getActiveMcpSessionCount: () => number;
+}
+
+function buildLimitsSnapshot(config: RuntimeConfig): ServerLimitsSnapshot {
+  return {
+    maxTabsPerSession: config.maxTabsPerSession,
+    sessionIdleTimeoutMs: config.sessionIdleTimeoutMs,
+    navigationTimeoutMs: config.navigationTimeoutMs,
+    maxConcurrentTasks: config.maxConcurrentTasks,
+    maxSessions: config.maxSessions,
+    taskQueueTimeoutMs: config.taskQueueTimeoutMs,
+    logBufferSize: config.logBufferSize,
+    allowLocalSandbox: config.allowLocalSandbox,
+    allowUploads: config.allowUploads,
+    maxUploadBytes: config.maxUploadBytes,
+    allowEvaluate: config.allowEvaluate,
+    allowCookieAccess: config.allowCookieAccess,
+    chromiumMaxRssMb: config.chromiumMaxRssMb,
+    allowedOrigins: config.allowedOrigins,
+  };
 }
 
 /**
@@ -78,6 +101,14 @@ export function createGatewayApp(config: RuntimeConfig): GatewayContext {
     onSsrfBlocked: () => metrics.incrementSsrfBlocked(),
   });
 
+  const serverMeta = {
+    name: SERVER_NAME,
+    version: SERVER_VERSION,
+    protocolVersion: MCP_PROTOCOL_VERSION,
+  };
+  const limits = buildLimitsSnapshot(config);
+  const corsMode: 'wildcard' | 'restricted' = config.allowedOrigins.includes('*') ? 'wildcard' : 'restricted';
+
   app.use((_req, _res, next) => {
     metrics.incrementRequests();
     next();
@@ -85,22 +116,22 @@ export function createGatewayApp(config: RuntimeConfig): GatewayContext {
 
   app.get('/health', (_req, res) => {
     const snap = metrics.snapshot(dispatcher);
+    const enabledToolsCount = mcpToolCatalog.filter((tool) => dispatcher.isToolEnabled(tool.name)).length;
     res.json({
       status: 'ok',
-      service: 'lilyai-puppeteer-chromium-mcp',
+      service: SERVER_NAME,
+      version: SERVER_VERSION,
+      protocolVersion: MCP_PROTOCOL_VERSION,
       worker: snap.workerStatus,
       chromium: snap.chromium,
       chromiumRssMb: snap.chromiumRssMb,
       uptimeSeconds: snap.uptimeSeconds,
       authMode: config.apiKey ? 'api-key-enforced' : 'open-local',
+      corsMode,
+      enabledToolsCount,
+      totalToolsCount: mcpToolCatalog.length,
       mcpEndpoint: '/mcp',
-      limits: {
-        maxTabsPerSession: config.maxTabsPerSession,
-        sessionIdleTimeoutMs: config.sessionIdleTimeoutMs,
-        navigationTimeoutMs: config.navigationTimeoutMs,
-        maxConcurrentTasks: config.maxConcurrentTasks,
-        maxSessions: config.maxSessions,
-      },
+      limits,
     });
   });
 
@@ -113,23 +144,32 @@ export function createGatewayApp(config: RuntimeConfig): GatewayContext {
     onAuthFailure: () => metrics.incrementAuthFailure(),
   });
 
-  app.use('/mcp', createMcpCorsMiddleware(config.allowedOrigins), authMiddleware, parseJson, createMcpHttpRouter(dispatcher, metrics));
+  const mcpRouter = createMcpHttpRouter(dispatcher, metrics, config.sessionIdleTimeoutMs);
+  app.use('/mcp', createMcpCorsMiddleware(config.allowedOrigins), authMiddleware, parseJson, mcpRouter.router);
 
   app.get('/api/overview', (_req, res) => {
+    const snap = metrics.snapshot(dispatcher);
+    const tools = mcpToolCatalog.map((tool) => ({
+      ...tool,
+      enabled: dispatcher.isToolEnabled(tool.name),
+      gateEnv: dispatcher.getToolGateEnv(tool.name),
+    }));
+    const enabledToolsCount = tools.filter((tool) => tool.enabled).length;
+
     res.json({
-      metrics: metrics.snapshot(dispatcher),
+      server: serverMeta,
+      metrics: snap,
+      chromium: snap.chromium,
+      chromiumRssMb: snap.chromiumRssMb,
       sessions: store.listSessionSummaries(),
-      tools: mcpToolCatalog,
+      tools,
+      enabledToolsCount,
+      totalToolsCount: tools.length,
       sandboxUrls: listSandboxUrls(),
       authRequired: Boolean(config.apiKey),
+      corsMode,
       mcpEndpointPath: '/mcp',
-      limits: {
-        maxTabsPerSession: config.maxTabsPerSession,
-        sessionIdleTimeoutMs: config.sessionIdleTimeoutMs,
-        navigationTimeoutMs: config.navigationTimeoutMs,
-        maxConcurrentTasks: config.maxConcurrentTasks,
-        maxSessions: config.maxSessions,
-      },
+      limits,
     });
   });
 
@@ -144,5 +184,13 @@ export function createGatewayApp(config: RuntimeConfig): GatewayContext {
     res.status(result.ok ? 200 : 400).json(result);
   });
 
-  return { app, dispatcher, metrics, store };
+  return {
+    app,
+    dispatcher,
+    metrics,
+    store,
+    dispose: () => mcpRouter.dispose(),
+    pruneIdleMcpSessions: (now?: number) => mcpRouter.pruneIdleSessions(now),
+    getActiveMcpSessionCount: () => mcpRouter.getActiveSessionCount(),
+  };
 }

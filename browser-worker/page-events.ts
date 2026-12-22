@@ -145,7 +145,8 @@ export function attachTabEvents(page: Page, bufferSize: number): TabEvents {
   const events = new TabEvents(bufferSize);
 
   page.on('console', (msg) => {
-    const type = msg.type() === 'warning' ? 'warn' : msg.type();
+    const rawType: string = msg.type();
+    const type = rawType === 'warning' ? 'warn' : rawType;
     events.pushConsole({ time: Date.now(), type, text: msg.text().slice(0, 500) });
   });
 

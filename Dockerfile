@@ -3,14 +3,19 @@ FROM node:22-bookworm-slim
 
 # Chromium from Debian plus the libraries/fonts it needs. procps provides `ps`,
 # which the service uses to measure Chromium's total memory.
+# fonts-noto-core covers Arabic/Hebrew/Thai/Indic/Cyrillic; fonts-noto-cjk covers Chinese/Japanese/Korean.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       chromium \
       ca-certificates \
       dumb-init \
       procps \
+      fontconfig \
       fonts-liberation \
       fonts-noto-color-emoji \
+      fonts-noto-core \
+      fonts-noto-cjk \
+ && fc-cache -f \
  && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production \

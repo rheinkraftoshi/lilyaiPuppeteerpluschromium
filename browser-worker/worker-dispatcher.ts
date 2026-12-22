@@ -1,5 +1,6 @@
 import { McpToolName, ToolExecutionResult } from '../shared/mcp-protocol-types.js';
 import { RuntimeConfig } from '../shared/runtime-config.js';
+import { getToolGate, isToolEnabledByConfig } from '../shared/server-metadata.js';
 import { toolInputSchemas } from '../shared/tool-input-schemas.js';
 import {
   handleClearCookies,
@@ -47,17 +48,6 @@ import {
 import { SsrfBlockedError } from './request-guard.js';
 import { SessionStore } from './session-store.js';
 
-/** Tools that are only available when the matching server flag is on. */
-const GATED_TOOLS: Partial<Record<McpToolName, { flag: keyof RuntimeConfig; env: string }>> = {
-  browser_upload_file: { flag: 'allowUploads', env: 'ALLOW_UPLOADS' },
-  browser_evaluate: { flag: 'allowEvaluate', env: 'ALLOW_EVALUATE' },
-  browser_get_cookies: { flag: 'allowCookieAccess', env: 'ALLOW_COOKIE_ACCESS' },
-  browser_set_cookies: { flag: 'allowCookieAccess', env: 'ALLOW_COOKIE_ACCESS' },
-  browser_clear_cookies: { flag: 'allowCookieAccess', env: 'ALLOW_COOKIE_ACCESS' },
-  browser_get_storage: { flag: 'allowCookieAccess', env: 'ALLOW_COOKIE_ACCESS' },
-  browser_set_storage: { flag: 'allowCookieAccess', env: 'ALLOW_COOKIE_ACCESS' },
-};
-
 /** Tools whose output contains text written by the visited web page. */
 const UNTRUSTED_OUTPUT_TOOLS = new Set<McpToolName>([
   'browser_get_text',
@@ -89,8 +79,11 @@ export class BrowserWorkerDispatcher {
 
   /** False when the tool is switched off by a server flag (see GATED_TOOLS). */
   isToolEnabled(tool: McpToolName): boolean {
-    const gate = GATED_TOOLS[tool];
-    return !gate || Boolean(this.config[gate.flag]);
+    return isToolEnabledByConfig(tool, this.config);
+  }
+
+  getToolGateEnv(tool: McpToolName): string | null {
+    return getToolGate(tool)?.env ?? null;
   }
 
   private readonly sessionChains = new Map<string, Promise<unknown>>();
@@ -116,7 +109,7 @@ export class BrowserWorkerDispatcher {
       return { ok: false, tool, error: `Unknown tool "${tool}".`, durationMs: Date.now() - started };
     }
 
-    const gate = GATED_TOOLS[tool];
+    const gate = getToolGate(tool);
     if (gate && !this.isToolEnabled(tool)) {
       this.callbacks.onToolError?.();
       return {

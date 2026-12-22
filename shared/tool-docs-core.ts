@@ -17,8 +17,8 @@ export const navigationAndInteractionDocs: ToolDocumentation[] = [
       { field: 'statusCode', type: 'number', description: 'HTTP status code returned by the origin.' },
     ],
     notes: [
-      'Enforces SSRF protection: blocks localhost, private IPv4/IPv6 ranges, and cloud metadata endpoints.',
-      'Resets form input buffers and scroll position on the navigated tab.',
+      'Enforces SSRF protection: blocks localhost, private IPv4/IPv6 ranges, and cloud metadata endpoints (including redirects and sub-resources).',
+      'Clears any previously assigned browser_snapshot refs on the navigated tab.',
     ],
   },
   {
@@ -70,7 +70,7 @@ export const navigationAndInteractionDocs: ToolDocumentation[] = [
     name: 'browser_click',
     title: 'Click Element',
     category: 'Interaction',
-    summary: 'Locates the first DOM element matching a CSS selector, activates it, and follows link or form submit targets.',
+    summary: 'Locates an element by CSS/Puppeteer selector or browser_snapshot ref, clicks it in Chromium, and waits briefly for navigation or dialogs.',
     parameters: [
       { name: 'sessionId', type: 'string', required: true, description: 'Identifier of the active browser context.' },
       { name: 'tabId', type: 'string', required: false, description: 'Target tab identifier. Defaults to the active tab.' },
@@ -79,12 +79,17 @@ export const navigationAndInteractionDocs: ToolDocumentation[] = [
     ],
     returns: [
       { field: 'clicked', type: 'string', description: 'Selector or ref that was activated.' },
-      { field: 'dialog', type: 'object', description: 'Present when the click opened a JavaScript dialog; resolve it with browser_handle_dialog.' },
-      { field: 'navigatedTo', type: 'string', description: 'New URL if the element triggered navigation.' },
       { field: 'tagName', type: 'string', description: 'HTML tag name of the clicked element.' },
+      { field: 'text', type: 'string', description: 'Trimmed text preview of the clicked element (up to 200 characters).' },
+      { field: 'navigated', type: 'boolean', description: 'True if the click triggered a page navigation.' },
+      { field: 'navigatedTo', type: 'string', description: 'New URL when navigated is true.' },
+      { field: 'dialog', type: 'object', description: 'Present when the click opened a JavaScript dialog; resolve it with browser_handle_dialog.' },
+      { field: 'dialogNote', type: 'string', description: 'Reminder to call browser_handle_dialog when a dialog is open.' },
+      { field: 'url', type: 'string', description: 'Current tab URL after the click.' },
+      { field: 'title', type: 'string', description: 'Current tab document title after the click.' },
     ],
     notes: [
-      'Any href or form action triggered by a click undergoes SSRF URL validation before loading.',
+      'Navigations triggered by a click undergo Chromium request interception and SSRF validation.',
       'Prefer refs from browser_snapshot over hand-written selectors.',
     ],
   },
@@ -92,7 +97,7 @@ export const navigationAndInteractionDocs: ToolDocumentation[] = [
     name: 'browser_type',
     title: 'Type Into Field',
     category: 'Interaction',
-    summary: 'Enters text into an input or textarea element matched by CSS selector, optionally clearing existing content first.',
+    summary: 'Focuses an input or textarea matched by CSS/Puppeteer selector or ref and types real keyboard events, optionally clearing existing text first.',
     parameters: [
       { name: 'sessionId', type: 'string', required: true, description: 'Identifier of the active browser context.' },
       { name: 'tabId', type: 'string', required: false, description: 'Target tab identifier. Defaults to the active tab.' },
@@ -105,7 +110,7 @@ export const navigationAndInteractionDocs: ToolDocumentation[] = [
       { field: 'target', type: 'string', description: 'Selector or ref that was filled.' },
       { field: 'valueLength', type: 'number', description: 'Total character count stored in the field.' },
     ],
-    notes: ['Persists updated input state inside the isolated tab context for subsequent DOM reads or snapshots.'],
+    notes: ['Dispatches real Chromium keyboard input events so client-side handlers and validation run naturally.'],
   },
   {
     name: 'browser_scroll',
@@ -121,7 +126,7 @@ export const navigationAndInteractionDocs: ToolDocumentation[] = [
     returns: [
       { field: 'scrollY', type: 'number', description: 'Resulting vertical scroll offset in pixels.' },
     ],
-    notes: ['Scroll position is reflected in the tab summary and viewport snapshot metadata.'],
+    notes: ['Uses window.scrollTo / window.scrollBy in the active page; default distance is 400 px for up/down.'],
   },
   {
     name: 'browser_select',
@@ -153,8 +158,12 @@ export const navigationAndInteractionDocs: ToolDocumentation[] = [
     ],
     returns: [
       { field: 'key', type: 'string', description: 'Key identifier that was dispatched.' },
-      { field: 'dispatched', type: 'boolean', description: 'Confirmation that the event was recorded.' },
+      { field: 'dispatched', type: 'boolean', description: 'Confirmation that the key press was sent to Chromium.' },
+      { field: 'navigated', type: 'boolean', description: 'True if the key press triggered a navigation (for example Enter submitting a form).' },
+      { field: 'dialog', type: 'object', description: 'Present when the key press opened a JavaScript dialog; resolve it with browser_handle_dialog.' },
+      { field: 'dialogNote', type: 'string', description: 'Reminder to call browser_handle_dialog when a dialog is open.' },
+      { field: 'url', type: 'string', description: 'Current tab URL after the key press.' },
     ],
-    notes: ['Records the dispatched key on the tab activity trace for inspection.'],
+    notes: ['Validates key names against Puppeteer KeyInput values and returns an error with examples for unknown keys.'],
   },
 ];

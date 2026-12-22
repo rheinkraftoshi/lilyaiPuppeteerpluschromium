@@ -57,6 +57,8 @@ export function ToolMenuDrawer({
     );
   }, [tools, query]);
 
+  const enabledCount = useMemo(() => tools.filter((t) => t.enabled !== false).length, [tools]);
+
   if (!open) return null;
 
   return (
@@ -73,7 +75,9 @@ export function ToolMenuDrawer({
         <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
           <div className="flex items-baseline gap-2">
             <h2 className="text-sm font-semibold text-slate-100">Puppeteer MCP Tools</h2>
-            <span className="font-mono text-xs tabular-nums text-slate-400">{tools.length}</span>
+            <span className="font-mono text-xs tabular-nums text-slate-400">
+              {enabledCount}/{tools.length}
+            </span>
           </div>
           <button
             type="button"
@@ -92,7 +96,7 @@ export function ToolMenuDrawer({
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search 19 MCP tools..."
+              placeholder={`Search ${tools.length} MCP tools...`}
               aria-label="Search MCP tools"
               className="w-full rounded-lg border border-slate-800 bg-slate-950 py-2 pr-3 pl-8 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
             />
@@ -113,6 +117,7 @@ export function ToolMenuDrawer({
                     <div className="flex flex-col gap-0.5">
                       {items.map((tool) => {
                         const active = activeView === 'tool-doc' && tool.name === selectedTool;
+                        const disabled = tool.enabled === false;
                         return (
                           <button
                             key={tool.name}
@@ -124,12 +129,23 @@ export function ToolMenuDrawer({
                             className={`flex w-full flex-col rounded-lg px-2.5 py-2 text-left transition-colors ${
                               active
                                 ? 'bg-sky-500/15 text-sky-300'
-                                : 'text-slate-300 hover:bg-slate-800/70 hover:text-slate-100'
+                                : disabled
+                                  ? 'text-slate-500 hover:bg-slate-800/50 hover:text-slate-300'
+                                  : 'text-slate-300 hover:bg-slate-800/70 hover:text-slate-100'
                             }`}
                           >
-                            <span className="truncate font-mono text-xs font-medium">{tool.name}</span>
+                            <div className="flex items-baseline justify-between gap-2">
+                              <span className="truncate font-mono text-xs font-medium">{tool.name}</span>
+                              {disabled && (
+                                <span className="shrink-0 font-mono text-[10px] text-amber-400/90">
+                                  off
+                                </span>
+                              )}
+                            </div>
                             <span className="mt-0.5 line-clamp-1 text-[11px] text-slate-400">
-                              {tool.description}
+                              {disabled && tool.gateEnv
+                                ? `Disabled · set ${tool.gateEnv}=true`
+                                : tool.description}
                             </span>
                           </button>
                         );

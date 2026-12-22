@@ -5,8 +5,6 @@ export interface ToolParamDoc {
   type: string;
   required: boolean;
   description: string;
-  /** Optional JSON Schema override for complex types (arrays, objects). */
-  schema?: Record<string, unknown>;
 }
 
 export interface ToolReturnDoc {

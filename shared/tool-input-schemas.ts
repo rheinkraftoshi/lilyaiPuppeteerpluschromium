@@ -207,35 +207,69 @@ export const toolInputSchemas: Record<McpToolName, z.ZodTypeAny> = {
     }),
 };
 
-function toJsonSchemaProperty(
-  rawType: string,
-  description: string,
-  override?: Record<string, unknown>,
-): Record<string, unknown> {
-  if (override) return { ...override, description };
-  if (rawType.includes('|')) {
-    return {
-      type: 'string',
-      enum: rawType.split('|').map((s) => s.trim()),
-      description,
-    };
+const NESTED_FIELD_DESCRIPTIONS: Record<string, Record<string, string>> = {
+  browser_fill_form: {
+    selector: 'CSS or Puppeteer selector for the form field. Provide selector or ref.',
+    ref: 'browser_snapshot ref, for example e4.',
+    value: 'Text to enter, option value to select, or true/false for a checkbox.',
+  },
+  browser_set_cookies: {
+    name: 'Cookie name.',
+    value: 'Cookie value.',
+    domain: 'Optional cookie domain.',
+    path: 'Optional cookie path.',
+    secure: 'Send cookie over HTTPS only.',
+    httpOnly: 'Hide cookie from page JavaScript.',
+    sameSite: 'SameSite policy.',
+    expires: 'Expiry as Unix time in seconds.',
+  },
+};
+
+function enrichNestedDescriptions(toolName: McpToolName, propertyName: string, propSchema: Record<string, unknown>): void {
+  const nested = NESTED_FIELD_DESCRIPTIONS[toolName];
+  if (!nested) return;
+  if (propertyName !== 'fields' && propertyName !== 'cookies') return;
+  const items = propSchema.items;
+  if (!items || typeof items !== 'object' || Array.isArray(items)) return;
+  const itemObj = items as Record<string, unknown>;
+  itemObj.additionalProperties = false;
+  const itemProps = itemObj.properties;
+  if (!itemProps || typeof itemProps !== 'object' || Array.isArray(itemProps)) return;
+  for (const [key, desc] of Object.entries(nested)) {
+    const field = (itemProps as Record<string, unknown>)[key];
+    if (field && typeof field === 'object' && !Array.isArray(field)) {
+      (field as Record<string, unknown>).description = desc;
+    }
   }
-  return { type: rawType, description };
 }
 
 function buildInputSchema(doc: ToolDocumentation): Record<string, unknown> {
-  const properties: Record<string, unknown> = {};
-  const required: string[] = [];
+  const zodSchema = toolInputSchemas[doc.name];
+  const generated = z.toJSONSchema(zodSchema, {
+    io: 'input',
+    unrepresentable: 'any',
+  }) as Record<string, unknown>;
+
+  const { $schema: _ignored, ...rest } = generated;
+  const rawProps = rest.properties;
+  const properties: Record<string, unknown> =
+    rawProps && typeof rawProps === 'object' && !Array.isArray(rawProps)
+      ? { ...(rawProps as Record<string, unknown>) }
+      : {};
 
   for (const param of doc.parameters) {
-    properties[param.name] = toJsonSchemaProperty(param.type, param.description, param.schema);
-    if (param.required) required.push(param.name);
+    const existing = properties[param.name];
+    if (existing && typeof existing === 'object' && !Array.isArray(existing)) {
+      const propObj = { ...(existing as Record<string, unknown>), description: param.description };
+      enrichNestedDescriptions(doc.name, param.name, propObj);
+      properties[param.name] = propObj;
+    }
   }
 
   return {
+    ...rest,
     type: 'object',
     properties,
-    ...(required.length > 0 ? { required } : {}),
     additionalProperties: false,
   };
 }

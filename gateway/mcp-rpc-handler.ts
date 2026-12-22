@@ -1,6 +1,7 @@
 import { listSandboxUrls, resolveSandboxPage } from '../browser-worker/sandbox-pages.js';
 import { BrowserWorkerDispatcher } from '../browser-worker/worker-dispatcher.js';
 import { JsonRpcRequest, JsonRpcResponse, McpToolName } from '../shared/mcp-protocol-types.js';
+import { MCP_PROTOCOL_VERSION, SERVER_NAME, SERVER_VERSION } from '../shared/server-metadata.js';
 import { mcpToolCatalog } from '../shared/tool-input-schemas.js';
 import { MetricsRegistry } from './metrics-registry.js';
 
@@ -45,12 +46,12 @@ export async function dispatchJsonRpcMessage(
       jsonrpc: '2.0',
       id,
       result: {
-        protocolVersion: '2025-03-26',
+        protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: {
           tools: { listChanged: false },
           resources: { subscribe: false, listChanged: false },
         },
-        serverInfo: { name: 'lilyai-puppeteer-chromium-mcp', version: '1.2.0' },
+        serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
         instructions:
           'Call browser_create_session first to obtain a sessionId, then invoke browser_* tools with that sessionId. ' +
           'Efficient loop: browser_navigate, browser_snapshot (lists interactive elements with refs such as e3), then pass "ref" to browser_click, browser_type, browser_fill_form and the other element tools; use browser_wait_for after actions on dynamic pages and browser_extract_markdown to read content cheaply. ' +

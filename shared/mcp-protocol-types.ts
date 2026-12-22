@@ -53,6 +53,39 @@ export interface McpToolDescriptor {
     | 'Session Management';
   description: string;
   inputSchema: Record<string, unknown>;
+  /** Populated by /api/overview so the workbench can show live gate state. */
+  enabled?: boolean;
+  gateEnv?: string | null;
+}
+
+export interface ServerMetadata {
+  name: string;
+  version: string;
+  protocolVersion: string;
+}
+
+export interface ChromiumStatusSnapshot {
+  state: 'idle' | 'starting' | 'running' | 'failed';
+  version: string | null;
+  launches: number;
+  lastError: string | null;
+}
+
+export interface ServerLimitsSnapshot {
+  maxTabsPerSession: number;
+  sessionIdleTimeoutMs: number;
+  navigationTimeoutMs: number;
+  maxConcurrentTasks: number;
+  maxSessions: number;
+  taskQueueTimeoutMs: number;
+  logBufferSize: number;
+  allowLocalSandbox: boolean;
+  allowUploads: boolean;
+  maxUploadBytes: number;
+  allowEvaluate: boolean;
+  allowCookieAccess: boolean;
+  chromiumMaxRssMb: number;
+  allowedOrigins: string[];
 }
 
 export interface JsonRpcRequest {
@@ -101,12 +134,7 @@ export interface GatewayMetricsSnapshot {
   memoryHeapUsedMb: number;
   /** Total resident memory of Chromium and its child processes (null until measured). */
   chromiumRssMb: number | null;
-  chromium: {
-    state: 'idle' | 'starting' | 'running' | 'failed';
-    version: string | null;
-    launches: number;
-    lastError: string | null;
-  };
+  chromium: ChromiumStatusSnapshot;
   workerStatus: 'healthy' | 'degraded';
 }
 

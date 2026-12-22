@@ -1,30 +1,71 @@
 import {
   BrowserSessionSummary,
+  ChromiumStatusSnapshot,
   GatewayMetricsSnapshot,
   McpToolDescriptor,
   McpToolName,
+  ServerLimitsSnapshot,
+  ServerMetadata,
   ToolExecutionResult,
 } from '../shared/mcp-protocol-types';
 
 export interface OverviewResponse {
+  server: ServerMetadata;
   metrics: GatewayMetricsSnapshot;
+  chromium: ChromiumStatusSnapshot;
+  chromiumRssMb: number | null;
   sessions: BrowserSessionSummary[];
   tools: McpToolDescriptor[];
+  enabledToolsCount: number;
+  totalToolsCount: number;
   sandboxUrls: string[];
   authRequired: boolean;
-  limits: {
-    maxTabsPerSession: number;
-    sessionIdleTimeoutMs: number;
-    navigationTimeoutMs: number;
-    maxConcurrentTasks: number;
-    maxSessions: number;
-  };
+  corsMode: 'wildcard' | 'restricted';
+  mcpEndpointPath: string;
+  limits: ServerLimitsSnapshot;
+}
+
+export interface HealthResponse {
+  status: string;
+  service: string;
+  version: string;
+  protocolVersion: string;
+  worker: string;
+  chromium: ChromiumStatusSnapshot;
+  chromiumRssMb: number | null;
+  uptimeSeconds: number;
+  authMode: 'api-key-enforced' | 'open-local';
+  corsMode: 'wildcard' | 'restricted';
+  enabledToolsCount: number;
+  totalToolsCount: number;
+  mcpEndpoint: string;
+  limits: ServerLimitsSnapshot;
 }
 
 export async function fetchOverview(): Promise<OverviewResponse> {
   const res = await fetch('/api/overview');
   if (!res.ok) {
     throw new Error(`Failed to fetch overview (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchHealth(): Promise<HealthResponse> {
+  const res = await fetch('/health');
+  if (!res.ok) {
+    throw new Error(`Failed to fetch health (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchMcpMetadata(apiKey?: string): Promise<Record<string, unknown>> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (apiKey?.trim()) {
+    headers['x-api-key'] = apiKey.trim();
+  }
+  const res = await fetch('/mcp', { headers });
+  if (!res.ok) {
+    throw new Error(`GET /mcp returned HTTP ${res.status}`);
   }
   return res.json();
 }

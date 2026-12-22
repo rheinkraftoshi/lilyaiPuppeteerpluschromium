@@ -1,18 +1,32 @@
 import { Check, Copy, Link2 } from 'lucide-react';
 import { useState } from 'react';
 
+import { ServerMetadata } from '../shared/mcp-protocol-types';
+
 interface McpConnectionCardProps {
   authRequired: boolean;
+  server?: ServerMetadata;
+  enabledToolsCount?: number;
+  totalToolsCount?: number;
+  corsMode?: 'wildcard' | 'restricted';
 }
 
-export function McpConnectionCard({ authRequired }: McpConnectionCardProps) {
+export function McpConnectionCard({
+  authRequired,
+  server,
+  enabledToolsCount,
+  totalToolsCount,
+  corsMode,
+}: McpConnectionCardProps) {
   const [copiedField, setCopiedField] = useState<'url' | 'config' | null>(null);
   const mcpUrl = typeof window !== 'undefined' ? `${window.location.origin}/mcp` : 'http://localhost:3000/mcp';
+  const serverKey = server?.name ?? 'lilyai-puppeteer-chromium-mcp';
+  const protocolVersion = server?.protocolVersion ?? '2025-03-26';
 
   const sampleConfig = JSON.stringify(
     {
       mcpServers: {
-        'lilyai-browser': {
+        [serverKey]: {
           transport: 'streamable-http',
           url: mcpUrl,
           headers: {
@@ -39,15 +53,30 @@ export function McpConnectionCard({ authRequired }: McpConnectionCardProps) {
     <section className="rounded-xl border border-slate-800 bg-slate-900 p-5">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
         <div>
-          <div className="flex items-center gap-2 text-xs text-slate-400">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
             <Link2 className="h-3.5 w-3.5 text-sky-400" />
-            <span>Streamable HTTP · MCP 2025-03-26</span>
+            <span>Streamable HTTP · MCP {protocolVersion}</span>
+            {server?.version && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono">v{server.version}</span>
+              </>
+            )}
           </div>
           <h2 className="mt-1 text-sm font-semibold text-slate-100">Remote MCP Connection</h2>
         </div>
-        <span className="text-xs text-slate-400">
-          {authRequired ? 'Bearer / x-api-key required' : 'Open local mode'}
-        </span>
+        <div className="flex flex-col items-end gap-0.5 text-right text-xs text-slate-400 tabular-nums">
+          <span>{authRequired ? 'Bearer / x-api-key required' : 'Open local mode'}</span>
+          {(enabledToolsCount !== undefined || corsMode) && (
+            <span className="font-mono text-[11px] text-slate-500">
+              {enabledToolsCount !== undefined && totalToolsCount !== undefined
+                ? `${enabledToolsCount}/${totalToolsCount} tools`
+                : null}
+              {enabledToolsCount !== undefined && corsMode ? ' · ' : null}
+              {corsMode ? `CORS ${corsMode}` : null}
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="mt-4 flex flex-col gap-3">

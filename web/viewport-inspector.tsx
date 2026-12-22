@@ -1,10 +1,13 @@
-import { AlertCircle, ArrowLeft, ArrowRight, Camera, Globe, Monitor, RotateCw } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, Camera, Download, FileText, Globe, Monitor, RotateCw } from 'lucide-react';
 import { FormEvent, useEffect, useState } from 'react';
 
 interface ViewportInspectorProps {
   currentUrl: string;
   currentTitle: string;
   screenshotDataUri: string | null;
+  attachmentDataUri?: string | null;
+  attachmentName?: string | null;
+  chromiumUnavailable?: boolean;
   lastResult: unknown;
   lastError: string | null;
   hasActiveSession: boolean;
@@ -20,6 +23,9 @@ export function ViewportInspector({
   currentUrl,
   currentTitle,
   screenshotDataUri,
+  attachmentDataUri,
+  attachmentName,
+  chromiumUnavailable,
   lastResult,
   lastError,
   hasActiveSession,
@@ -30,6 +36,10 @@ export function ViewportInspector({
   onRefresh,
   onCaptureScreenshot,
 }: ViewportInspectorProps) {
+  const safePdfUri =
+    attachmentDataUri && attachmentDataUri.startsWith('data:application/pdf;base64,')
+      ? attachmentDataUri
+      : null;
   const [addressInput, setAddressInput] = useState(currentUrl || 'sandbox://welcome');
 
   useEffect(() => {
@@ -122,10 +132,31 @@ export function ViewportInspector({
         ) : (
           <div className="flex h-56 flex-col items-center justify-center gap-2 px-6 text-center text-xs text-slate-400">
             <Monitor className="h-5 w-5 text-slate-500" />
-            <span>Launch or select a Chromium session to inspect the live viewport.</span>
+            <span>
+              {chromiumUnavailable
+                ? 'Chromium binary is not installed in this environment. Live viewport captures are unavailable.'
+                : 'Launch or select a Chromium session to inspect the live viewport.'}
+            </span>
           </div>
         )}
       </div>
+
+      {safePdfUri && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-xs">
+          <div className="flex min-w-0 items-center gap-2 text-slate-200">
+            <FileText className="h-4 w-4 shrink-0 text-sky-400" />
+            <span className="truncate font-mono">{attachmentName || 'page.pdf'}</span>
+          </div>
+          <a
+            href={safePdfUri}
+            download={attachmentName || 'page.pdf'}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 font-medium text-slate-100 transition-colors hover:bg-slate-700"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Download PDF
+          </a>
+        </div>
+      )}
 
       {lastError && (
         <div className="flex items-start gap-2.5 rounded-lg border border-rose-800/70 bg-rose-950/40 p-3 text-xs text-rose-200">
